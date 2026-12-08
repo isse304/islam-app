@@ -67,50 +67,21 @@ export class LoginComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.captureReturnUrl(this.route.snapshot.queryParams['returnUrl']);
+    this.loginIntent = localStorage.getItem('signupIntent') || this.route.snapshot.queryParams['intent'] || null;
 
-    // Subscribe to queryParams to get returnUrl
     this.routeSub = this.route.queryParams.pipe(take(1)).subscribe(params => {
-        //console.log('[LoginComponent OnInit via subscribe] Full params object:', params);
-        //console.log('[LoginComponent OnInit via subscribe] Full route snapshot:', this.route.snapshot);
-        const queryReturnUrl = params['returnUrl'];
-        //console.log(`[LoginComponent OnInit via queryParams.subscribe] returnUrl from params: '${queryReturnUrl}'`);
+        this.captureReturnUrl(params['returnUrl']);
 
-        if (queryReturnUrl && typeof queryReturnUrl === 'string') {
-            this.returnUrl = queryReturnUrl;
-            //console.log(`[LoginComponent OnInit via subscribe] Attempting to set localStorage item 'redirectUrl' to: '${this.returnUrl}'`);
-            localStorage.setItem('redirectUrl', this.returnUrl);
-            //console.log('[LoginComponent OnInit via subscribe] localStorage.setItem(\'redirectUrl\') CALLED.');
-            const storedRedirectUrl = localStorage.getItem('redirectUrl');
-            //console.log(`[LoginComponent OnInit via subscribe] Value of 'redirectUrl' read back from localStorage: '${storedRedirectUrl}'`);
-            // debugger; // PAUSE EXECUTION HERE TO INSPECT LOCALSTORAGE
-        } else {
-            //console.log('[LoginComponent OnInit via subscribe] No returnUrl found in query params or not a string.');
-        }
-
-        // Handle loginIntent (can also be inside this subscription or use snapshot if preferred)
         const storedIntent = localStorage.getItem('signupIntent');
         if (storedIntent) {
             this.loginIntent = storedIntent;
-            // //console.log(`[LoginComponent OnInit via subscribe] Intent read from localStorage: ${this.loginIntent}`);
-        } else {
-            this.loginIntent = params['intent']; // Get intent from the same params
-            // //console.log(`[LoginComponent OnInit via subscribe] Intent read from query params: ${this.loginIntent}`);
+        } else if (params['intent']) {
+            this.loginIntent = params['intent'];
         }
     });
 
-    // Check if user is already logged in (keep this)
-    this.authSubscription = this.authService.user$.pipe(
-      take(1) // Only check the initial state on load
-    ).subscribe(user => {
-      if (user && !this.isDestroyed) {
-        // Determine redirect URL here based on intent if already logged in
-        const initialRedirectUrl = (this.loginIntent === 'start_trial')
-            ? '/subscription?initiateCheckout=true'
-            : '/home'; // Default to home if already logged in without specific intent
-        // //console.log(`[LoginComponent OnInit] User already logged in, navigating to: ${initialRedirectUrl}`);
-        this.zone.run(() => this.router.navigateByUrl(initialRedirectUrl));
-      }
-    });
+    void this.redirectIfAlreadyAuthenticated();
 
     // Start other initializations like auto-rotate
     this.startAutoRotate();
@@ -148,33 +119,14 @@ export class LoginComponent implements OnInit, OnDestroy {
         }, 10000); // 10-second timeout
       });
 
-      // Clear the intent from localStorage AFTER determining the target URL or if redirectUrl is present
       localStorage.removeItem('signupIntent');
 
-      // *** MODIFIED NAVIGATION LOGIC ***
-      const intendedRedirectUrl = this.returnUrl || localStorage.getItem('redirectUrl_temp_login'); // Check component's returnUrl first
-      // 'redirectUrl_temp_login' is used to avoid immediate clearing by auth service if it runs first
-
-      if (this.loginIntent === 'start_trial') {
-        // ////console.log(`[LoginComponent navigateOnLoginSuccess] Intent is 'start_trial'. Navigating to /subscription.`);
-        this.zone.run(() => {
-            this.router.navigateByUrl('/subscription?initiateCheckout=true').catch(navError => {
-                //console.error('[LoginComponent] Navigation error for start_trial intent:', navError);
-                this.router.navigate(['/home']);
-            });
+      const targetUrl = this.getPostAuthRedirectUrl();
+      this.zone.run(() => {
+        this.router.navigateByUrl(targetUrl).catch(() => {
+          this.router.navigate(['/home']);
         });
-      } else if (intendedRedirectUrl) {
-        // ////console.log(`[LoginComponent navigateOnLoginSuccess] A returnUrl '${intendedRedirectUrl}' is present. FirebaseAuthService should handle this. LoginComponent will NOT navigate.`);
-        // localStorage.removeItem('redirectUrl_temp_login'); // Clean up temp one if used
-        // Do nothing here, let FirebaseAuthService.onAuthStateChanged handle it via 'redirectUrl' in localStorage.
-      } else {
-        // ////console.log(`[LoginComponent navigateOnLoginSuccess] No specific intent or returnUrl. Navigating to /home.`);
-        this.zone.run(() => {
-            this.router.navigate(['/home']).catch(navError => {
-                //console.error('[LoginComponent] Navigation error to /home:', navError);
-            });
-        });
-      }
+      });
 
     } catch (error) {
       // console.error('[LoginComponent] Error during post-login navigation setup:', error);
@@ -287,6 +239,41 @@ export class LoginComponent implements OnInit, OnDestroy {
       || code === 'auth/cancelled-popup-request'
       || code === 'auth/user-cancelled'
       || code === 'auth/redirect-cancelled-by-user';
+  }
+
+  private isSafeInternalUrl(url: string): boolean {
+    return url.startsWith('/') && !url.startsWith('//');
+  }
+
+  private captureReturnUrl(queryReturnUrl: unknown): void {
+    if (typeof queryReturnUrl === 'string' && this.isSafeInternalUrl(queryReturnUrl)) {
+      this.returnUrl = queryReturnUrl;
+      localStorage.setItem('redirectUrl', this.returnUrl);
+    }
+  }
+
+  private getPostAuthRedirectUrl(): string {
+    if (this.loginIntent === 'start_trial') {
+      return '/subscription?initiateCheckout=true';
+    }
+    const intended = this.returnUrl || localStorage.getItem('redirectUrl');
+    if (intended && this.isSafeInternalUrl(intended)) {
+      return intended;
+    }
+    return '/home';
+  }
+
+  private async redirectIfAlreadyAuthenticated(): Promise<void> {
+    try {
+      await this.authService.waitForAuthReady();
+      this.authSubscription = this.authService.user$.pipe(take(1)).subscribe(user => {
+        if (user && !this.isDestroyed) {
+          this.zone.run(() => this.router.navigateByUrl(this.getPostAuthRedirectUrl()));
+        }
+      });
+    } catch {
+      // Stay on the login page if auth state cannot be confirmed.
+    }
   }
 
   private startAutoRotate() {

@@ -71,7 +71,12 @@ userUsageSchema.methods['canMakeAIRequest'] = async function(): Promise<boolean>
         }
     }
     
-    // Check both request count and token limit
+    // Manual grants store a sentinel (1_000_000 or any negative) meaning no
+    // practical daily cap until subscriptionEnd.
+    if (typeof this['aiRequestLimit'] === 'number' && (this['aiRequestLimit'] < 0 || this['aiRequestLimit'] >= 1_000_000)) {
+        return true;
+    }
+
     return this['aiRequests'].count < this['aiRequestLimit'];
 };
 

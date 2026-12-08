@@ -2,9 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import { StripeService } from '../services/stripe.service';
 import { AuthenticatedRequest } from '../types/express';
 import { withAuth } from '../middleware/auth';
-import { auth } from '../config/firebase';
 import { EmailService } from '../services/email.service';
-import { hasPremiumAccess } from '../utils/premium-access';
 
 const router = express.Router();
 const emailService = new EmailService();
@@ -61,42 +59,12 @@ router.get('/status', withAuth(async (req: AuthenticatedRequest, res: Response, 
     const userId = req.auth!.uid;
     console.log('[GET /status] Getting subscription status for user:', userId);
 
-    // 1. Fetch status from MongoDB FIRST (Primary Source of Truth)
-    const dbStatus = await stripeService.getSubscriptionStatus(userId);
-    console.log(`[GET /status] Fetched DB status for ${userId}:`, dbStatus);
+    // Premium here has to mean the same thing the feature gates mean. The service
+    // applies the period end, refreshes a stale row from Stripe, and checks the claims.
+    const { status: effectiveStatus, isPremium: isEffectivelyPremium } =
+      await stripeService.getEffectiveSubscription(userId);
 
-    // 2. Fetch Firebase custom claims (Secondary/Confirmation)
-    let claims: any = {};
-    let claimsStatus = 'unknown';
-    try {
-      const userRecord = await auth.getUser(userId);
-      claims = userRecord.customClaims || {};
-      claimsStatus = claims.subscriptionStatus || 'not_set';
-      console.log(`[GET /status] Fetched claims for ${userId}:`, { premium: claims.premium, status: claimsStatus });
-    } catch (claimError) {
-      console.error(`[GET /status] Error fetching claims for ${userId}:`, claimError);
-      // Non-critical error, proceed with DB status
-    }
-
-    // 3. Determine effective status (Prioritize DB status)
-    // Use DB status primarily. If DB is inactive, double-check claims just in case.
-    let effectiveStatus = dbStatus || 'inactive'; 
-    const isPremiumDB = effectiveStatus === 'active' || effectiveStatus === 'trialing';
-    const isPremiumClaim = hasPremiumAccess(claims);
-
-    // If DB says inactive but claims say active, trust claims (potential DB update lag?)
-    if (!isPremiumDB && isPremiumClaim) {
-        console.warn(`[GET /status] Discrepancy for ${userId}: DB status is '${effectiveStatus}' but claims indicate premium (${claimsStatus}). Trusting claims.`);
-        effectiveStatus = claimsStatus; // Use the status from claims if it indicates active
-    } else if (isPremiumDB && !isPremiumClaim) {
-        console.warn(`[GET /status] Discrepancy for ${userId}: DB status is '${effectiveStatus}' but claims do NOT indicate premium (${claimsStatus}). Trusting DB.`);
-        // Keep effectiveStatus as is (from DB)
-    }
-    
-    console.log(`[GET /status] Effective status for ${userId}: ${effectiveStatus} (DB: ${dbStatus}, Claim Status: ${claimsStatus})`);
-
-    // 4. Construct response based on effective status
-    const isEffectivelyPremium = effectiveStatus === 'active' || effectiveStatus === 'trialing';
+    console.log(`[GET /status] Effective status for ${userId}: ${effectiveStatus} (premium: ${isEffectivelyPremium})`);
 
     res.json({
       success: true,

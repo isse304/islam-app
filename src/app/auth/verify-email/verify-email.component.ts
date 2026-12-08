@@ -36,6 +36,7 @@ export class VerifyEmailComponent implements OnInit, OnDestroy {
   private userSubscription: Subscription | null = null;
   private pollingSubscription: Subscription | null = null;
   private verificationIntent: string | null = null;
+  private returnUrl: string | null = null;
 
   constructor(
     private authService: FirebaseAuthService,
@@ -48,26 +49,35 @@ export class VerifyEmailComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe(params => {
       this.verificationIntent = params.get('intent');
-      // console.log(`[VerifyEmailComponent] Intent read: ${this.verificationIntent}`);
+      const queryReturnUrl = params.get('returnUrl');
+      if (queryReturnUrl && queryReturnUrl.startsWith('/') && !queryReturnUrl.startsWith('//')) {
+        this.returnUrl = queryReturnUrl;
+        localStorage.setItem('redirectUrl', queryReturnUrl);
+      }
     });
 
     this.isLoading = true;
-    this.userSubscription = this.authService.user$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(user => {
-        this.user = user;
-        this.isLoading = false;
-        if (!user) {
-          this.navigateToApp();
-        } else if (user.emailVerified) {
-          // If already verified when landing here, navigate immediately
-          // console.warn('[VerifyEmailComponent] User already verified. Navigating...');
-          this.navigateToApp();
-        } else {
-          this.startPollingForVerification();
-        }
-        this.cdr.markForCheck();
-      });
+    void this.authService.waitForAuthReady().then(() => {
+      if (this.destroy$.closed) {
+        return;
+      }
+      this.userSubscription = this.authService.user$
+        .pipe(takeUntil(this.destroy$))
+        .subscribe(user => {
+          this.user = user;
+          this.isLoading = false;
+          if (!user) {
+            const returnUrl = this.getSafeReturnUrl();
+            this.router.navigate(['/auth/login'], returnUrl ? { queryParams: { returnUrl } } : {});
+            return;
+          } else if (user.emailVerified) {
+            this.navigateToApp();
+          } else {
+            this.startPollingForVerification();
+          }
+          this.cdr.markForCheck();
+        });
+    });
   }
 
   ngOnDestroy(): void {
@@ -219,15 +229,22 @@ export class VerifyEmailComponent implements OnInit, OnDestroy {
 
   navigateToApp(): void {
     this.pollingSubscription?.unsubscribe();
-    // ++ Determine redirect based on stored intent ++ 
     const targetUrl = (this.verificationIntent === 'start_trial')
       ? '/subscription?initiateCheckout=true'
-      : this.authService.redirectUrl || '/home'; // Keep fallback to authService.redirectUrl or /home
-    
-    // console.log(`[VerifyEmailComponent] Navigating to app. Intent: '${this.verificationIntent}', Target URL: ${targetUrl}`);
-    
-    this.authService.redirectUrl = null; // Clear any potentially conflicting global redirect
+      : this.getSafeReturnUrl() || '/home';
+
+    this.authService.redirectUrl = null;
+    localStorage.removeItem('redirectUrl');
     this.router.navigateByUrl(targetUrl);
+  }
+
+  private getSafeReturnUrl(): string | null {
+    const candidates = [
+      this.returnUrl,
+      localStorage.getItem('redirectUrl'),
+      this.authService.redirectUrl
+    ];
+    return candidates.find(url => !!url && url.startsWith('/') && !url.startsWith('//')) || null;
   }
 
   async signOut(): Promise<void> {

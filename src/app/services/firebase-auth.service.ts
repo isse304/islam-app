@@ -595,8 +595,10 @@ export class FirebaseAuthService {
   // Token management
   async getToken(forceRefresh = false): Promise<string | null> {
     const currentUser = this._user.value;
-    // If not forcing refresh, try getting token from user state first
-    if (!forceRefresh && currentUser?.token) {
+    // Cached tokens expire after an hour. Serving one past `exp` makes the API
+    // 401, and serving one minted before a premium grant makes tafsir treat the
+    // user as free. Skip the cache when it is expired or almost expired.
+    if (!forceRefresh && currentUser?.token && !this.isJwtExpired(currentUser.token, 60)) {
       return currentUser.token;
     } 
 
@@ -1482,34 +1484,61 @@ export class FirebaseAuthService {
     }
   }
 
+  private lastPremiumClaimRefresh = 0;
+
   // Check if user has premium status
   async isPremiumUser(): Promise<boolean> {
     await this.authReady.pipe(take(1)).toPromise(); // Wait for auth state to be ready
     const user = this._user.getValue();
     if (!user) {
-      // // //////console.log('[isPremiumUser] No user logged in.');
       return false;
     }
 
-    // Prioritize the claim from the token if available and recent
-    const token = await this.getToken();
-    if (token) {
-      try {
-        // Decode the token locally (or ideally verify server-side if crucial)
-        // For client-side check, simple check is okay
-        const decoded: any = JSON.parse(atob(token.split('.')[1]));
-        if (hasPremiumAccess(decoded)) {
-           // // //////console.log('[isPremiumUser] Determined premium status from token claim.');
-          return true;
-        }
-      } catch (e) {
-        // ////console.error('[isPremiumUser] Error decoding token for claims check:', e);
+    const tokenGrantsPremium = (token: string | null): boolean => {
+      if (!token) {
+        return false;
+      }
+      const decoded = this.decodeJwtPayload(token);
+      return !!decoded && hasPremiumAccess(decoded);
+    };
+
+    if (tokenGrantsPremium(await this.getToken())) {
+      return true;
+    }
+
+    // Cached token may predate a manual premium grant. Force a refresh at most
+    // once a minute so free users opening tafsir chat don't hammer Firebase.
+    if (Date.now() - this.lastPremiumClaimRefresh > 60_000) {
+      this.lastPremiumClaimRefresh = Date.now();
+      if (tokenGrantsPremium(await this.getToken(true))) {
+        return true;
       }
     }
 
-    // Fallback: Check the AppUser object's isPremium field (updated by handleUserSignedIn)
-     // // //////console.log(`[isPremiumUser] Falling back to AppUser object check. isPremium: ${user.isPremium}`);
     return user.isPremium;
+  }
+
+  private decodeJwtPayload(token: string): Record<string, unknown> | null {
+    try {
+      const payload = token.split('.')[1];
+      if (!payload) {
+        return null;
+      }
+      const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      return JSON.parse(atob(padded));
+    } catch {
+      return null;
+    }
+  }
+
+  private isJwtExpired(token: string, skewSeconds = 0): boolean {
+    const decoded = this.decodeJwtPayload(token);
+    const exp = decoded && typeof decoded['exp'] === 'number' ? decoded['exp'] : null;
+    if (exp === null) {
+      return true;
+    }
+    return Math.floor(Date.now() / 1000) >= exp - skewSeconds;
   }
 
   // Method to send email verification to the current user

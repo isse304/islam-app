@@ -26,6 +26,34 @@ export class UsageService {
         return usage;
     }
 
+    /**
+     * Complimentary grants should not inherit the Stripe daily cap. 1_000_000
+     * is treated as uncapped for the rest of the claim window.
+     */
+    async ensureUnlimitedManualAccess(usage: IUserUsage): Promise<IUserUsage> {
+        if (usage.aiRequestLimit >= 1_000_000 && usage.status === 'active') {
+            return usage;
+        }
+        usage.aiRequestLimit = 1_000_000;
+        usage.status = 'active';
+        await usage.save();
+        return usage;
+    }
+
+    async ensurePremiumDailyLimit(usage: IUserUsage): Promise<IUserUsage> {
+        if (usage.aiRequestLimit >= 1_000_000 || usage.aiRequestLimit < 0) {
+            return usage;
+        }
+        const dailyLimit = parseInt(process.env['DAILY_USER_LIMIT'] || '50', 10);
+        if (usage.aiRequestLimit && usage.aiRequestLimit > 0) {
+            return usage;
+        }
+        usage.aiRequestLimit = Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 50;
+        usage.status = 'active';
+        await usage.save();
+        return usage;
+    }
+
     async incrementAIUsage(userId: string): Promise<void> {
         const usage = await UserUsage.findOne({ userId });
         if (!usage) {
@@ -35,7 +63,8 @@ export class UsageService {
         try {
             // Check subscription status
             const status = await this.stripeService.getSubscriptionStatus(userId);
-            const isActive = status === 'active';
+            // A trial is premium too; requiring 'active' made every trial user fail here.
+            const isActive = status === 'active' || status === 'trialing';
             
             if (!isActive) {
                 throw new Error('Premium subscription required');

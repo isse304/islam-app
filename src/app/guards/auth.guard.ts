@@ -3,6 +3,13 @@ import { CanActivateFn, ActivatedRouteSnapshot, RouterStateSnapshot, Router, Url
 import { Observable, map, take, filter, switchMap, from, tap, catchError, of, timeout } from 'rxjs';
 import { FirebaseAuthService } from '../services/firebase-auth.service';
 
+function persistReturnUrl(authService: FirebaseAuthService, url: string): void {
+  authService.redirectUrl = url;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('redirectUrl', url);
+  }
+}
+
 export const authGuardFn: CanActivateFn = (
   route: ActivatedRouteSnapshot,
   state: RouterStateSnapshot
@@ -33,11 +40,12 @@ export const authGuardFn: CanActivateFn = (
           return true;
         } else {
           // console.log(`[AuthGuard] Decision for ${state.url}: User IS logged in BUT NOT verified -> REDIRECTING to /auth/verify-email.`);
-          return router.createUrlTree(['/auth/verify-email']); // Redirect to verification page
+          persistReturnUrl(authService, state.url);
+          return router.createUrlTree(['/auth/verify-email'], { queryParams: { returnUrl: state.url } });
         }
       } else { // User is logged out (null)
         // console.log(`[AuthGuard] User is null. REDIRECTING to /auth/login.`);
-        authService.redirectUrl = state.url;
+        persistReturnUrl(authService, state.url);
         // Imperatively navigate and cancel the current navigation
         router.navigateByUrl(`/auth/login?returnUrl=${encodeURIComponent(state.url)}`);
         return false; // Cancel the current navigation
@@ -48,7 +56,7 @@ export const authGuardFn: CanActivateFn = (
       console.error(`[AuthGuard] Error/Timeout in guard for ${state.url}:`, err);
       // Fallback: Redirect to login on error
       // console.log(`[AuthGuard] Redirecting to /auth/login from ${state.url} due to error`);
-      authService.redirectUrl = state.url;
+      persistReturnUrl(authService, state.url);
       // Imperatively navigate and cancel the current navigation
       router.navigateByUrl(`/auth/login?returnUrl=${encodeURIComponent(state.url)}`);
       return of(false); // Cancel the current navigation

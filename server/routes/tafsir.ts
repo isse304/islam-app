@@ -2,10 +2,12 @@ import express, { Request, Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../types/express';
 import { withAuth, withPremium } from '../middleware/auth';
 import { hasPremiumAccess } from '../utils/premium-access';
+import { auth } from '../config/firebase';
 import axios from 'axios';
 import { OpenAIService } from '../services/openai.service';
 import { TafsirCacheService } from '../services/tafsir-cache.service';
 import { UserUsage } from '../models/UserUsage';
+import { UserSubscription } from '../models/UserSubscription';
 import { TafsirVerse } from '../models/TafsirVerse';
 import { UsageService } from '../services/usage.service';
 import { StripeService } from '../services/stripe.service';
@@ -456,7 +458,18 @@ ${isPreProcessedTafsir ? '' : verseGroupStart && verseGroupEnd && verseGroupStar
     // --- End Unified System Prompt ---
 
     // --- Determine user tier and check usage ---
-    const isPremiumUser = hasPremiumAccess(req.auth as any);
+    // Prefer the JWT, but fall back to live Admin claims. Manual grants update
+    // custom claims immediately; ID tokens can stay stale for up to an hour (or
+    // longer if the client keeps serving a cached token).
+    let isPremiumUser = hasPremiumAccess(req.auth as any);
+    if (!isPremiumUser) {
+        try {
+            const userRecord = await auth.getUser(userId);
+            isPremiumUser = hasPremiumAccess(userRecord.customClaims || {});
+        } catch {
+            // Keep the JWT result if the live lookup fails.
+        }
+    }
     let shouldIncrementUsage = false;
     let isFreeTierUser = !isPremiumUser;
     let userUsage: any = null;
@@ -466,14 +479,23 @@ ${isPreProcessedTafsir ? '' : verseGroupStart && verseGroupEnd && verseGroupStar
             userUsage = await usageService.getOrCreateUsage(userId);
 
             if (isPremiumUser) {
-                if (!await userUsage.canMakeAIRequest()) {
-                    return res.status(429).json({
-                        success: false,
-                        error: 'Daily AI request limit exceeded. Please try again tomorrow.',
-                        limit: userUsage.aiRequestLimit,
-                        used: userUsage.aiRequests.count,
-                        isPremium: true
-                    });
+                const subscription = await UserSubscription.findOne({ userId }).lean();
+                const isManualGrant = !subscription
+                    || subscription.planId === 'manual-comp'
+                    || String(subscription.stripeCustomerId || '').startsWith('manual_');
+                if (isManualGrant) {
+                    userUsage = await usageService.ensureUnlimitedManualAccess(userUsage);
+                } else {
+                    userUsage = await usageService.ensurePremiumDailyLimit(userUsage);
+                    if (!await userUsage.canMakeAIRequest()) {
+                        return res.status(429).json({
+                            success: false,
+                            error: 'Daily AI request limit exceeded. Please try again tomorrow.',
+                            limit: userUsage.aiRequestLimit,
+                            used: userUsage.aiRequests.count,
+                            isPremium: true
+                        });
+                    }
                 }
             } else {
                 if (!await userUsage.canMakeFreeTierRequest()) {

@@ -51,6 +51,7 @@ import { ProgressService } from 'src/app/services/progress.service';
 import { SubmissionService } from 'src/app/services/submission.service';
 import { AudioRecordingService } from 'src/app/services/audio-recording.service';
 import { AudioUploadService } from 'src/app/services/audio-upload.service';
+import { ListeningHistoryService, ListeningKind, ListeningSession } from 'src/app/services/listening-history.service';
 import { Firestore } from '@angular/fire/firestore';
 
 interface SearchSuggestion {
@@ -380,6 +381,40 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   public customRangeEnd: number = 1;
   public lastClickedVerse: number | null = null;
   public isReaderLoopEnabled: boolean = false;
+
+  /** Hours to keep reciting. Null plays until the listener stops it. */
+  public listenHours: number | null = null;
+  public listenHoursDraft = 8;
+  public listenRemainingLabel = '';
+  public finishingCurrentUnit = false;
+  public audioRecovering = false;
+  public resumeBlocked = false;
+  public playerSheet: 'none' | 'timer' | 'history' = 'none';
+  public showHistoryInDialog = false;
+  public listeningHistory: ListeningSession[] = [];
+  private listeningHistoryService = inject(ListeningHistoryService);
+  private activeSessionKind: ListeningKind | null = null;
+  private activeSessionStart: number | null = null;
+  private activeSessionEnd: number | null = null;
+  private sessionStartedAt: number | null = null;
+  private sessionLimitMs: number | null = null;
+  private timerFrozenAt: number | null = null;
+  private sessionClock: ReturnType<typeof setInterval> | null = null;
+  private sessionPendingRemember = false;
+  private preserveListeningClock = false;
+  private stopAtEndOfSurahPass = false;
+  private sessionFinishesSurah = false;
+  private timedCompletionAnnounced = false;
+  private wantsPlayback = false;
+  private intentionalPause = false;
+  private suppressResume = false;
+  private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private resumeAttempt = 0;
+  private readerGeneration = 0;
+  private keepAliveCtx: AudioContext | null = null;
+  private keepAliveNodes: { stop: () => void } | null = null;
+  private playbackGuardsInstalled = false;
+  private readonly onForegroundAudio = (): void => this.recoverFromInterruption();
   
   // Jump to verse feature
   public showJumpToVerseDialog: boolean = false;
@@ -473,6 +508,8 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   );
 
   async ngOnInit() {
+    this.installPlaybackGuards();
+    this.listeningHistory = this.listeningHistoryService.list();
     // Check authentication status for anonymous user support
     this.authService.isLoggedIn$.pipe(
       takeUntil(this.destroy$)
@@ -1178,7 +1215,12 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     // Remove immediate change detection after setting title
     // this.changeDetector.detectChanges(); 
 
-    // Call the existing playAudio method with the dynamically generated URL
+    if (this.isPlayingReaderAudio) {
+      this.readerGeneration++;
+      this.isPlayingReaderAudio = false;
+    }
+
+    this.armListeningSession('verse', verseNumber, verseNumber);
     await this.playAudio(correctAudioUrl, verseNumber);
   }
 
@@ -1219,12 +1261,8 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     // Use setTimeout to allow the UI to update before potentially heavy operations
     setTimeout(async () => {
       try {
-        // Stop any currently playing audio first
-        if (this.audioPlayer) {
-          this.audioPlayer.pause();
-          this.removeAudioEvents();
-          this.audioPlayer.removeAttribute('src'); // Clean up old source
-        }
+        if (!this.wantsPlayback && !this.isPlayingAssignmentAudio) return;
+        this.silenceCurrentAudio();
 
         const currentScrollY = window.scrollY;
 
@@ -1277,24 +1315,33 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     }, 0); 
   }
 
-  private setupAudioEvents(): void {
+  private setupAudioEvents(closeOnEnded = true): void {
     if (!this.audioPlayer) return;
 
     // Remove existing event listeners to prevent duplicates
     this.removeAudioEvents();
+    this.attachPlaybackListeners(this.audioPlayer, closeOnEnded);
+  }
 
-    // Bind the handlers correctly to maintain 'this' context
-    this.audioPlayer.addEventListener('timeupdate', this.onTimeUpdate);
-    this.audioPlayer.addEventListener('loadedmetadata', this.onLoadedMetadata);
-    this.audioPlayer.addEventListener('ended', this.onEnded);
-    this.audioPlayer.addEventListener('error', this.onError);
-    this.audioPlayer.addEventListener('pause', this.onPause);
-    this.audioPlayer.addEventListener('play', this.onPlay);
+  private attachPlaybackListeners(audio: HTMLAudioElement, closeOnEnded: boolean): void {
+    audio.setAttribute('playsinline', 'true');
+    audio.setAttribute('webkit-playsinline', 'true');
+    audio.preload = 'auto';
+    audio.loop = closeOnEnded && this.isRepeatEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
 
-    // Add listeners for loading states
-    this.audioPlayer.addEventListener('waiting', () => this.isAudioLoading = true);
-    this.audioPlayer.addEventListener('playing', () => this.isAudioLoading = false);
-    this.audioPlayer.addEventListener('canplay', () => this.isAudioLoading = false);
+    audio.addEventListener('timeupdate', this.onTimeUpdate);
+    audio.addEventListener('loadedmetadata', this.onLoadedMetadata);
+    audio.addEventListener('error', this.onError);
+    audio.addEventListener('pause', this.onPause);
+    audio.addEventListener('play', this.onPlay);
+    audio.addEventListener('waiting', this.onAudioWaiting);
+    audio.addEventListener('playing', this.onAudioPlaying);
+    audio.addEventListener('canplay', this.onAudioPlaying);
+    if (closeOnEnded) {
+      audio.addEventListener('ended', this.onEnded);
+    }
+    this.configureAudioSessionType();
+    this.updateMediaSession();
   }
 
   private readonly onTimeUpdate = (): void => {
@@ -1325,29 +1372,62 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   private readonly onEnded = (): void => {
     this.ngZone.run(() => {
+      if (this.isPlayingReaderAudio || this.isPlayingAssignmentAudio) return;
+
+      if (this.finishingCurrentUnit || this.stopAtEndOfSurahPass) {
+        this.completeTimedPlayback();
+        return;
+      }
+
+      // Native loop normally swallows `ended`. This covers a repeat that was
+      // turned on after the element was created, without cutting the verse.
+      if (this.wantsPlayback && this.isRepeatEnabled && !this.intentionalPause && this.audioPlayer) {
+        const audio = this.audioPlayer;
+        audio.currentTime = 0;
+        audio.play().catch(() => this.scheduleResume(audio));
+        return;
+      }
+
       this.isPlaying = false;
-      this.audioPaused = true; // Mark as paused when ended
+      this.audioPaused = true;
       this.progress = 0;
       this.currentTime = '0:00';
-      this.currentPlayingVerse = null; // Reset currently playing verse
-      this.currentRecitingVerse = null; // Reset reciting verse highlight
-      // Add call to fully stop and potentially close the player
-      this.stopAndCloseAudioPlayer(); 
-      this.changeDetector.markForCheck(); // Ensure change detection runs
+      this.currentPlayingVerse = null;
+      this.currentRecitingVerse = null;
+      this.stopAndCloseAudioPlayer();
+      this.changeDetector.markForCheck();
     });
   };
 
-  private readonly onError = (e: Event): void => {
+  private readonly onError = (): void => {
     this.ngZone.run(() => {
-
+      const audio = this.audioPlayer;
+      const code = audio?.error?.code;
+      const fatal = code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || code === MediaError.MEDIA_ERR_DECODE;
+      if (!fatal && this.wantsPlayback && !this.intentionalPause && audio && !this.suppressResume) {
+        this.scheduleResume(audio);
+        return;
+      }
       this.handleAudioError('Error occurred during playback');
     });
   };
 
   private readonly onPause = (): void => {
     this.ngZone.run(() => {
+      if (this.suppressResume) return;
+      const audio = this.audioPlayer;
+      const interrupted = this.wantsPlayback && !this.intentionalPause && !!audio && !audio.ended;
+      if (interrupted) {
+        this.scheduleResume(audio);
+        return;
+      }
       this.isPlaying = false;
       this.audioPaused = true;
+      if (this.intentionalPause) this.freezeListeningTimer();
+      try {
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+      } catch { /* lock screen is optional */ }
+      this.changeDetector.markForCheck();
     });
   };
 
@@ -1355,6 +1435,30 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     this.ngZone.run(() => {
       this.isPlaying = true;
       this.audioPaused = false;
+      this.audioRecovering = false;
+      this.resumeBlocked = false;
+      this.resumeAttempt = 0;
+      this.cancelResumeLoop();
+      this.notePlaybackStarted();
+      this.ensureAudioKeepAlive();
+      this.updateMediaSession();
+      this.changeDetector.markForCheck();
+    });
+  };
+
+  private readonly onAudioWaiting = (): void => {
+    this.ngZone.run(() => {
+      this.isAudioLoading = true;
+      this.changeDetector.markForCheck();
+    });
+  };
+
+  private readonly onAudioPlaying = (): void => {
+    this.ngZone.run(() => {
+      this.isAudioLoading = false;
+      this.audioRecovering = false;
+      this.resumeBlocked = false;
+      this.changeDetector.markForCheck();
     });
   };
 
@@ -1382,9 +1486,22 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   // Update the stopAndCloseAudioPlayer method
   async stopAndCloseAudioPlayer() {
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.cancelResumeLoop();
+    this.stopSessionClock();
+    this.readerGeneration++;
+    this.isPlayingReaderAudio = false;
+    this.listenRemainingLabel = '';
+    this.finishingCurrentUnit = false;
+    this.stopAtEndOfSurahPass = false;
+    this.audioRecovering = false;
+    this.releaseAudioFocus();
+    this.suppressResume = true;
     try {
       if (this.audioPlayer) {
         try {
+          this.removeAudioEvents();
           await this.audioPlayer.pause();
           this.audioPlayer.currentTime = 0;
           this.audioPlayer.removeAttribute('src');
@@ -1409,6 +1526,8 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
       }
     } catch (error) {
 
+    } finally {
+      this.suppressResume = false;
     }
   }
 
@@ -1616,6 +1735,7 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   }
 
   async ngOnDestroy(): Promise<void> { // Make ngOnDestroy async
+    this.teardownPlaybackGuards();
     // Stop audio and clear timers/intervals
     this.stopAndCloseAudioPlayer();
     // Removed: Fix 1: Call clearTokenRefreshTimer from authService - This is a private method
@@ -1738,6 +1858,10 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   // --- END OF REMOVAL --- 
 
   private handleAudioError(error?: any) {
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.cancelResumeLoop();
+    this.stopSessionClock();
     this.isPlaying = false;
     this.audioPaused = true;
     this.currentPlayingVerse = null;
@@ -2110,7 +2234,12 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.isPlayingReaderAudio) {
+      this.readerGeneration++;
+      this.isPlayingReaderAudio = false;
+    }
     this.isPlayingFullSurah = true; // Set the flag before playing
+    this.armListeningSession('surah', 1, null);
     this.playAudio(surahAudioUrl, null); // Pass null for verseNumber
 
     // ++ ADD: Close/Minimize Controls ++
@@ -2123,9 +2252,14 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   public toggleRepeat(): void {
     this.isRepeatEnabled = !this.isRepeatEnabled;
-    if (this.audioPlayer) {
-      this.audioPlayer.loop = this.isRepeatEnabled;
+    if (this.audioPlayer && !this.isPlayingReaderAudio) {
+      this.audioPlayer.loop = this.isRepeatEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
     }
+    if (this.isRepeatEnabled && this.wantsPlayback) {
+      this.sessionPendingRemember = true;
+      this.notePlaybackStarted();
+    }
+    this.changeDetector.markForCheck();
   }
 
   public skipBackward(): void {
@@ -2136,9 +2270,19 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   public togglePlay(): void {
     if (!this.audioPlayer) return;
-    if (this.audioPaused) {
-      this.audioPlayer.play().catch(err => this.handleAudioError(err)); // Add catch
+    if (this.audioPaused || this.audioPlayer.paused) {
+      this.markUserPlaying();
+      this.audioPlayer.play().catch(err => {
+        if (err?.name === 'NotAllowedError') {
+          this.resumeBlocked = true;
+          this.audioRecovering = true;
+          this.changeDetector.markForCheck();
+          return;
+        }
+        this.handleAudioError(err);
+      });
     } else {
+      this.markUserPaused();
       this.audioPlayer.pause();
     }
     // This method should NOT close the player
@@ -2659,6 +2803,9 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
       this.audioPlayer.removeEventListener('error', this.onError);
       this.audioPlayer.removeEventListener('pause', this.onPause);
       this.audioPlayer.removeEventListener('play', this.onPlay);
+      this.audioPlayer.removeEventListener('waiting', this.onAudioWaiting);
+      this.audioPlayer.removeEventListener('playing', this.onAudioPlaying);
+      this.audioPlayer.removeEventListener('canplay', this.onAudioPlaying);
       // Need a way to remove the anonymous functions for loading states if added directly
       // If storing references isn't feasible, this part might not fully remove them
       // //console.log.warn('Cannot guarantee removal of anonymous loading event listeners');
@@ -3253,6 +3400,9 @@ getSurahName(surahNumber: string | number): string {
     // Minimize the homework bar to show compact player
     this.homeworkBar.minimized = true;
     this.isPlayingAssignmentAudio = true;
+    this.wantsPlayback = true;
+    this.intentionalPause = false;
+    this.configureAudioSessionType();
     this.changeDetector.markForCheck();
     
     this.playVerseSequence(this.currentSurah, this.assignmentAudioPlaylist, 0, true);
@@ -3263,6 +3413,7 @@ getSurahName(surahNumber: string | number): string {
    */
   public pauseAssignmentAudio(): void {
     if (this.audioPlayer) {
+      this.markUserPaused();
       this.audioPlayer.pause();
     }
     this.audioPaused = true;
@@ -3274,7 +3425,8 @@ getSurahName(surahNumber: string | number): string {
    */
   public resumeAssignmentAudio(): void {
     if (this.audioPlayer) {
-      this.audioPlayer.play();
+      this.markUserPlaying();
+      this.audioPlayer.play().catch(() => this.scheduleResume(this.audioPlayer));
     }
     this.audioPaused = false;
     this.changeDetector.markForCheck();
@@ -3284,6 +3436,10 @@ getSurahName(surahNumber: string | number): string {
    * Stop assignment audio playback
    */
   public stopAssignmentAudio(): void {
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.cancelResumeLoop();
+    this.releaseAudioFocus();
     this.isPlayingAssignmentAudio = false;
     
     // Expand the homework bar back to full view
@@ -3317,14 +3473,14 @@ getSurahName(surahNumber: string | number): string {
     }
 
     if (this.audioPaused) {
-      // Resume playback
+      this.markUserPlaying();
       this.audioPlayer.play().catch((error) => {
         console.error('Error resuming audio:', error);
         this.toastService.showError('Failed to resume audio playback');
       });
       this.audioPaused = false;
     } else {
-      // Pause playback
+      this.markUserPaused();
       this.audioPlayer.pause();
       this.audioPaused = true;
     }
@@ -3465,11 +3621,14 @@ getSurahName(surahNumber: string | number): string {
       this.stopFullSurah();
     }
     
-    // Clear any residual audio player state
+    // Clear any residual audio player state without treating it as an interruption
+    this.suppressResume = true;
+    this.cancelResumeLoop();
     if (this.audioPlayer) {
       this.audioPlayer.pause();
       this.audioPlayer.currentTime = 0;
     }
+    this.suppressResume = false;
     this.isPlaying = false;
     this.audioPaused = true;
 
@@ -3495,8 +3654,10 @@ getSurahName(surahNumber: string | number): string {
     }
     
     // Start playback
+    this.isAudioPlayerMinimized = false;
     this.isPlayingReaderAudio = true;
     this.currentReaderVerseIndex = 0;
+    this.armListeningSession('range', startVerse, endVerse);
     this.changeDetector.markForCheck();
     
     // Start playing the sequence
@@ -3512,6 +3673,7 @@ getSurahName(surahNumber: string | number): string {
     currentIndex: number, 
     autoScroll: boolean = false
   ): Promise<void> {
+    const generation = ++this.readerGeneration;
     // Check if playback stopped or completed
     if (!this.isPlayingReaderAudio) {
       // Manually stopped
@@ -3533,12 +3695,20 @@ getSurahName(surahNumber: string | number): string {
     
     // Check if reached end of playlist
     if (currentIndex >= verses.length) {
-      if (this.isReaderLoopEnabled) {
+      const keepLooping = this.isReaderLoopEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
+      if (keepLooping) {
         // Loop back to beginning
         await new Promise(resolve => setTimeout(resolve, 500)); // Brief pause before looping
+        if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
         this.playReaderVerseSequence(surah, verses, 0, autoScroll);
+      } else if (this.finishingCurrentUnit || this.stopAtEndOfSurahPass) {
+        this.completeTimedPlayback();
       } else {
         // End playback
+        this.wantsPlayback = false;
+        this.intentionalPause = true;
+        this.stopSessionClock();
+        this.releaseAudioFocus();
         this.isPlayingReaderAudio = false;
         this.currentReaderVerseIndex = 0;
         this.currentPlayingVerse = null;
@@ -3592,9 +3762,14 @@ getSurahName(surahNumber: string | number): string {
     this.currentPlayingVerse = verseNumber;
     this.currentReaderVerseIndex = currentIndex;
 
+    if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
+
     // Create new audio element
+    this.silenceCurrentAudio();
     const audio = new Audio(audioUrl);
     this.audioPlayer = audio;
+    this.currentAudioUrl = audioUrl;
+    this.setupAudioEvents(false);
     this.isPlaying = true;
     this.audioPaused = false;
 
@@ -3606,12 +3781,20 @@ getSurahName(surahNumber: string | number): string {
         audio.load();
       });
 
+      if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
+
       // Set up ended event before playing
       audio.addEventListener('ended', async () => {
-        if (!this.isPlayingReaderAudio) return;
+        if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
+
+        if (this.finishingCurrentUnit) {
+          this.completeTimedPlayback();
+          return;
+        }
         
         // Wait 300ms before next verse
         await new Promise(resolve => setTimeout(resolve, 300));
+        if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
         
         // Play next verse
         await this.playReaderVerseSequence(surah, verses, currentIndex + 1, autoScroll);
@@ -3631,12 +3814,24 @@ getSurahName(surahNumber: string | number): string {
    * Stop reader audio playback
    */
   public stopReaderAudio(): void {
+    this.readerGeneration++;
     this.isPlayingReaderAudio = false;
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.stopSessionClock();
+    this.listenRemainingLabel = '';
+    this.finishingCurrentUnit = false;
+    this.stopAtEndOfSurahPass = false;
+    this.releaseAudioFocus();
+    this.suppressResume = true;
+    this.cancelResumeLoop();
     
     if (this.audioPlayer) {
+      this.removeAudioEvents();
       this.audioPlayer.pause();
       this.audioPlayer.currentTime = 0;
     }
+    this.suppressResume = false;
     
     this.isPlaying = false;
     this.audioPaused = true;
@@ -3656,6 +3851,7 @@ getSurahName(surahNumber: string | number): string {
    */
   public pauseReaderAudio(): void {
     if (this.audioPlayer && !this.audioPaused) {
+      this.markUserPaused();
       this.audioPlayer.pause();
       this.audioPaused = true;
       this.changeDetector.markForCheck();
@@ -3666,9 +3862,16 @@ getSurahName(surahNumber: string | number): string {
    * Resume reader audio playback
    */
   public resumeReaderAudio(): void {
-    if (this.audioPlayer && this.audioPaused) {
+    if (this.audioPlayer && (this.audioPaused || this.audioPlayer.paused)) {
+      this.markUserPlaying();
       this.audioPlayer.play().catch((error) => {
         console.error('Error resuming audio:', error);
+        if (error?.name === 'NotAllowedError') {
+          this.resumeBlocked = true;
+          this.audioRecovering = true;
+          this.scheduleResume(this.audioPlayer);
+          return;
+        }
         this.toastService.showError('Failed to resume audio playback');
       });
       this.audioPaused = false;
@@ -3684,11 +3887,14 @@ getSurahName(surahNumber: string | number): string {
       return;
     }
     
-    // Stop current audio
+    // Stop current audio without treating the pause as a system interruption
+    this.suppressResume = true;
+    this.cancelResumeLoop();
     if (this.audioPlayer) {
       this.audioPlayer.pause();
       this.audioPlayer.currentTime = 0;
     }
+    this.suppressResume = false;
     
     // Move to next verse
     const nextIndex = this.currentReaderVerseIndex + 1;
@@ -3713,11 +3919,14 @@ getSurahName(surahNumber: string | number): string {
       return;
     }
     
-    // Stop current audio
+    // Stop current audio without treating the pause as a system interruption
+    this.suppressResume = true;
+    this.cancelResumeLoop();
     if (this.audioPlayer) {
       this.audioPlayer.pause();
       this.audioPlayer.currentTime = 0;
     }
+    this.suppressResume = false;
     
     // Move to previous verse
     const previousIndex = this.currentReaderVerseIndex - 1;
@@ -3740,9 +3949,575 @@ getSurahName(surahNumber: string | number): string {
   public toggleReaderLoop(): void {
     this.isReaderLoopEnabled = !this.isReaderLoopEnabled;
     this.toastService.success(
-      this.isReaderLoopEnabled ? '🔁 Loop enabled' : '🔁 Loop disabled'
+      this.isReaderLoopEnabled ? 'Loop on. This passage will keep playing.' : 'Loop off.'
     );
+    if (this.isReaderLoopEnabled && this.wantsPlayback) {
+      this.sessionPendingRemember = true;
+      this.notePlaybackStarted();
+    }
     this.changeDetector.markForCheck();
+  }
+
+  get quranPlayerActive(): boolean {
+    if (this.isPlayingAssignmentAudio) return false;
+    if (this.isPlayingReaderAudio || this.isPlayingFullSurah) return true;
+    return this.wantsPlayback || this.isPlaying;
+  }
+
+  get showQuranPlayer(): boolean {
+    return this.quranPlayerActive && !this.isAudioPlayerMinimized;
+  }
+
+  get quranPlayerMinimized(): boolean {
+    return this.quranPlayerActive && this.isAudioPlayerMinimized;
+  }
+
+  get playerTitle(): string {
+    return this.currentSurahDetails?.englishName || `Surah ${this.currentSurah}`;
+  }
+
+  get playerArabicName(): string {
+    return this.currentSurahDetails?.name || '';
+  }
+
+  get playerSubtitle(): string {
+    const reciter = this.selectedReciter?.name || 'Reciter';
+    if (this.isPlayingReaderAudio && this.readerAudioPlaylist.length) {
+      const start = this.readerAudioPlaylist[0];
+      const end = this.readerAudioPlaylist[this.readerAudioPlaylist.length - 1];
+      const range = start === end ? `Verse ${start}` : `Verses ${start}–${end}`;
+      return `${range} · ${this.currentReaderVerseIndex + 1} of ${this.readerAudioPlaylist.length} · ${reciter}`;
+    }
+    if (this.isPlayingFullSurah) return `Full surah · ${reciter}`;
+    if (this.currentPlayingVerse) return `Verse ${this.currentPlayingVerse} · ${reciter}`;
+    return reciter;
+  }
+
+  get playerRepeatOn(): boolean {
+    return this.isPlayingReaderAudio ? this.isReaderLoopEnabled : this.isRepeatEnabled;
+  }
+
+  playerSkipLabel(direction: -1 | 1): string {
+    if (this.isPlayingFullSurah && !this.isPlayingReaderAudio) {
+      return direction < 0 ? '−10s' : '+10s';
+    }
+    return direction < 0 ? 'Prev' : 'Next';
+  }
+
+  formatHours(hours: number | null): string {
+    if (hours == null) return 'Until you stop';
+    const rounded = Math.round(hours * 100) / 100;
+    return `${rounded} ${rounded === 1 ? 'hour' : 'hours'}`;
+  }
+
+  playedAgo(timestamp: number): string {
+    const minutes = Math.round((Date.now() - timestamp) / 60000);
+    if (minutes < 1) return 'Just now';
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} hr ago`;
+    const days = Math.round(hours / 24);
+    return days === 1 ? 'Yesterday' : `${days} days ago`;
+  }
+
+  sessionTitle(session: ListeningSession): string {
+    const name = session.surahEnglish || `Surah ${session.surah}`;
+    if (session.kind === 'surah') return `${name} · full surah`;
+    if (session.kind === 'verse' || session.startVerse === session.endVerse) {
+      return `${name} · verse ${session.startVerse}`;
+    }
+    return `${name} · verses ${session.startVerse}–${session.endVerse}`;
+  }
+
+  sessionMeta(session: ListeningSession): string {
+    return `${this.formatHours(session.hours)} · ${session.reciterName || 'Reciter'}`;
+  }
+
+  toggleHistoryInDialog(): void {
+    this.showHistoryInDialog = !this.showHistoryInDialog;
+    if (this.showHistoryInDialog) this.listeningHistory = this.listeningHistoryService.list();
+  }
+
+  openPlayerSheet(sheet: 'timer' | 'history'): void {
+    this.playerSheet = this.playerSheet === sheet ? 'none' : sheet;
+    if (sheet === 'timer') this.listenHoursDraft = this.listenHours ?? 8;
+    if (sheet === 'history') this.listeningHistory = this.listeningHistoryService.list();
+    this.changeDetector.markForCheck();
+  }
+
+  setListenHours(hours: number | null): void {
+    if (hours != null) {
+      const rounded = Math.round(hours * 100) / 100;
+      if (!Number.isFinite(rounded) || rounded < 0.25 || rounded > 24) {
+        this.toastService.showError('Enter a time between 0.25 and 24 hours.');
+        return;
+      }
+      hours = rounded;
+    }
+    this.listenHours = hours;
+    this.finishingCurrentUnit = false;
+    this.stopAtEndOfSurahPass = false;
+    this.timedCompletionAnnounced = false;
+    if (hours != null && this.wantsPlayback) {
+      if (this.isPlayingReaderAudio || this.activeSessionKind === 'range') this.isReaderLoopEnabled = true;
+      if (!this.isPlayingReaderAudio) {
+        this.isRepeatEnabled = true;
+        if (this.audioPlayer) this.audioPlayer.loop = true;
+      }
+      this.restartSessionClock();
+      this.sessionPendingRemember = true;
+      this.notePlaybackStarted();
+    } else if (this.wantsPlayback) {
+      this.restartSessionClock();
+    }
+    this.playerSheet = 'none';
+    this.changeDetector.markForCheck();
+  }
+
+  applyCustomHours(): void {
+    this.setListenHours(Number(this.listenHoursDraft));
+  }
+
+  togglePlayerRepeat(): void {
+    if (this.isPlayingReaderAudio) this.toggleReaderLoop();
+    else this.toggleRepeat();
+  }
+
+  onPlayerPlayPause(): void {
+    const audio = this.audioPlayer;
+    const shouldPlay = this.audioPaused || this.audioRecovering || !audio || audio.paused;
+    if (shouldPlay) {
+      if (this.isPlayingReaderAudio) this.resumeReaderAudio();
+      else this.togglePlay();
+      return;
+    }
+    if (this.isPlayingReaderAudio) this.pauseReaderAudio();
+    else this.togglePlay();
+  }
+
+  playerSkip(direction: -1 | 1): void {
+    if (this.isPlayingFullSurah && !this.isPlayingReaderAudio) {
+      if (direction < 0) this.skipBackward();
+      else this.skipForward();
+      return;
+    }
+    if (this.isPlayingReaderAudio) {
+      if (direction < 0) this.skipPreviousReaderVerse();
+      else this.skipNextReaderVerse();
+      return;
+    }
+    this.playAdjacentVerse(direction);
+  }
+
+  closeQuranPlayer(): void {
+    this.playerSheet = 'none';
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.sessionPendingRemember = false;
+    this.cancelResumeLoop();
+    this.stopSessionClock();
+    this.finishingCurrentUnit = false;
+    this.stopAtEndOfSurahPass = false;
+    this.listenRemainingLabel = '';
+    this.audioRecovering = false;
+    this.resumeBlocked = false;
+    this.releaseAudioFocus();
+    if (this.isPlayingReaderAudio) this.stopReaderAudio();
+    if (this.isPlayingAssignmentAudio) this.stopAssignmentAudio();
+    this.stopAndCloseAudioPlayer();
+    this.changeDetector.markForCheck();
+  }
+
+  async replayListeningSession(session: ListeningSession): Promise<void> {
+    this.playerSheet = 'none';
+    this.showHistoryInDialog = false;
+    this.closePlaybackOptions();
+    this.listenHours = session.hours;
+    this.isRepeatEnabled = session.kind !== 'range' && (session.repeat || session.hours != null);
+    this.isReaderLoopEnabled = session.kind === 'range' && (session.repeat || session.hours != null);
+
+    const reciter = this.reciters.find(item => item.id === session.reciterId);
+    if (reciter) this.selectedReciter = reciter;
+
+    if (this.currentSurah !== session.surah || !this.verses?.length) {
+      try {
+        await firstValueFrom(this.loadSurah(session.surah));
+      } catch {
+        this.toastService.showError('Could not load that surah.');
+        return;
+      }
+    }
+
+    if (session.kind === 'surah') {
+      this.playFullSurah();
+      return;
+    }
+
+    if (session.kind === 'verse' && session.startVerse) {
+      const verse = this.verses.find(item => Number(item.number) === Number(session.startVerse));
+      if (!verse) {
+        this.toastService.showError('That verse is not available.');
+        return;
+      }
+      await this.playVerseAudio(verse);
+      return;
+    }
+
+    const start = session.startVerse || 1;
+    const end = session.endVerse || this.verses.length;
+    this.playReaderVerseRange(start, end);
+  }
+
+  removeListeningSession(id: string, event: Event): void {
+    event.stopPropagation();
+    this.listeningHistoryService.remove(id);
+    this.listeningHistory = this.listeningHistoryService.list();
+  }
+
+  clearListeningHistory(): void {
+    this.listeningHistoryService.clear();
+    this.listeningHistory = [];
+  }
+
+  private playAdjacentVerse(direction: -1 | 1): void {
+    const current = Number(this.currentPlayingVerse || this.currentVerse || 1);
+    const verse = this.verses.find(item => Number(item.number) === current + direction);
+    if (!verse) return;
+    this.preserveListeningClock = true;
+    this.playVerseAudio(verse);
+  }
+
+  private installPlaybackGuards(): void {
+    if (this.playbackGuardsInstalled || typeof document === 'undefined') return;
+    this.playbackGuardsInstalled = true;
+    document.addEventListener('visibilitychange', this.onForegroundAudio);
+    window.addEventListener('pageshow', this.onForegroundAudio);
+    window.addEventListener('focus', this.onForegroundAudio);
+  }
+
+  private teardownPlaybackGuards(): void {
+    this.wantsPlayback = false;
+    this.intentionalPause = true;
+    this.cancelResumeLoop();
+    this.stopSessionClock();
+    this.releaseAudioFocus();
+    if (!this.playbackGuardsInstalled || typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', this.onForegroundAudio);
+    window.removeEventListener('pageshow', this.onForegroundAudio);
+    window.removeEventListener('focus', this.onForegroundAudio);
+    this.playbackGuardsInstalled = false;
+  }
+
+  private silenceCurrentAudio(): void {
+    const audio = this.audioPlayer;
+    if (!audio) return;
+    this.suppressResume = true;
+    this.cancelResumeLoop();
+    this.removeAudioEvents();
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch {
+      /* element already stopped */
+    }
+    this.suppressResume = false;
+  }
+
+  private armListeningSession(kind: ListeningKind, start: number | null, end: number | null): void {
+    const preserve = this.preserveListeningClock;
+    this.preserveListeningClock = false;
+    this.activeSessionKind = kind;
+    this.activeSessionStart = start;
+    this.activeSessionEnd = end;
+    const lastVerse = this.verses?.length || 0;
+    this.sessionFinishesSurah = kind === 'surah' || (kind === 'range' && start === 1 && end != null && lastVerse > 0 && end >= lastVerse);
+    this.wantsPlayback = true;
+    this.intentionalPause = false;
+    this.isAudioPlayerMinimized = this.isAudioPlayerMinimized && this.isMushafView && kind === 'verse';
+    if (this.listenHours != null && this.listenHours > 0) {
+      if (kind === 'range') this.isReaderLoopEnabled = true;
+      else this.isRepeatEnabled = true;
+    }
+    if (!preserve) {
+      this.sessionPendingRemember = true;
+      this.finishingCurrentUnit = false;
+      this.stopAtEndOfSurahPass = false;
+      this.timedCompletionAnnounced = false;
+      this.restartSessionClock();
+    }
+    this.configureAudioSessionType();
+  }
+
+  private restartSessionClock(): void {
+    this.stopSessionClock();
+    this.timerFrozenAt = null;
+    this.listenRemainingLabel = '';
+    if (this.listenHours == null || this.listenHours <= 0 || !this.wantsPlayback) {
+      this.sessionStartedAt = null;
+      this.sessionLimitMs = null;
+      return;
+    }
+    this.sessionStartedAt = Date.now();
+    this.sessionLimitMs = this.listenHours * 60 * 60 * 1000;
+    this.sessionClock = setInterval(() => this.tickSessionClock(), 1000);
+    this.tickSessionClock();
+  }
+
+  private stopSessionClock(): void {
+    if (this.sessionClock) {
+      clearInterval(this.sessionClock);
+      this.sessionClock = null;
+    }
+    this.sessionStartedAt = null;
+    this.sessionLimitMs = null;
+    this.timerFrozenAt = null;
+  }
+
+  private tickSessionClock(): void {
+    if (this.timerFrozenAt != null || !this.sessionLimitMs || !this.sessionStartedAt) return;
+    const remaining = this.sessionLimitMs - (Date.now() - this.sessionStartedAt);
+    if (remaining <= 0) {
+      if (!this.finishingCurrentUnit && !this.stopAtEndOfSurahPass) {
+        if (this.sessionFinishesSurah) {
+          this.stopAtEndOfSurahPass = true;
+          this.listenRemainingLabel = 'Finishing this surah';
+        } else {
+          this.finishingCurrentUnit = true;
+          this.listenRemainingLabel = 'Finishing this verse';
+        }
+        this.releaseLoopForGracefulStop();
+      }
+      this.changeDetector.markForCheck();
+      return;
+    }
+    this.listenRemainingLabel = this.formatRemaining(remaining);
+    this.changeDetector.markForCheck();
+  }
+
+  private formatRemaining(ms: number): string {
+    const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m left` : `${hours}h left`;
+    if (minutes > 0) return `${minutes}m ${seconds.toString().padStart(2, '0')}s left`;
+    return `${seconds}s left`;
+  }
+
+  private releaseLoopForGracefulStop(): void {
+    if (this.audioPlayer?.loop) this.audioPlayer.loop = false;
+  }
+
+  private freezeListeningTimer(): void {
+    if (this.timerFrozenAt == null && this.sessionStartedAt != null) {
+      this.timerFrozenAt = Date.now();
+    }
+  }
+
+  private thawListeningTimer(): void {
+    if (this.timerFrozenAt != null && this.sessionStartedAt != null) {
+      this.sessionStartedAt += Date.now() - this.timerFrozenAt;
+    }
+    this.timerFrozenAt = null;
+  }
+
+  private markUserPaused(): void {
+    this.intentionalPause = true;
+    this.freezeListeningTimer();
+    this.audioRecovering = false;
+  }
+
+  private markUserPlaying(): void {
+    this.intentionalPause = false;
+    this.wantsPlayback = true;
+    this.thawListeningTimer();
+    this.configureAudioSessionType();
+  }
+
+  private notePlaybackStarted(): void {
+    if (!this.sessionPendingRemember || !this.activeSessionKind) return;
+    this.sessionPendingRemember = false;
+    const repeat = this.activeSessionKind === 'range' ? this.isReaderLoopEnabled : this.isRepeatEnabled;
+    const worthSaving = this.listenHours != null || repeat || this.activeSessionKind !== 'verse';
+    if (!worthSaving) return;
+    this.listeningHistoryService.remember({
+      surah: this.currentSurah,
+      surahEnglish: this.currentSurahDetails?.englishName || `Surah ${this.currentSurah}`,
+      surahArabic: this.currentSurahDetails?.name || '',
+      reciterId: this.selectedReciter?.id ?? 0,
+      reciterName: this.selectedReciter?.name || '',
+      kind: this.activeSessionKind,
+      startVerse: this.activeSessionStart,
+      endVerse: this.activeSessionEnd,
+      repeat,
+      hours: this.listenHours,
+    });
+    this.listeningHistory = this.listeningHistoryService.list();
+  }
+
+  private configureAudioSessionType(): void {
+    const session = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession;
+    try {
+      if (session) session.type = 'playback';
+    } catch {
+      /* browsers without the Audio Session API keep using media session + resume */
+    }
+  }
+
+  private ensureAudioKeepAlive(): void {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!this.keepAliveCtx || this.keepAliveCtx.state === 'closed') {
+      const ctx = new AudioCtx();
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.00001;
+      oscillator.frequency.value = 20;
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start();
+      this.keepAliveCtx = ctx;
+      this.keepAliveNodes = {
+        stop: () => {
+          try { oscillator.stop(); } catch { /* already stopped */ }
+        }
+      };
+      ctx.onstatechange = () => {
+        const state = ctx.state as string;
+        if ((state === 'suspended' || state === 'interrupted') && this.wantsPlayback && !this.intentionalPause) {
+          ctx.resume().catch(() => undefined);
+          this.recoverFromInterruption();
+        }
+      };
+    }
+    const state = this.keepAliveCtx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      this.keepAliveCtx.resume().catch(() => undefined);
+    }
+  }
+
+  private releaseAudioFocus(): void {
+    this.cancelResumeLoop();
+    try { this.keepAliveNodes?.stop(); } catch { /* already stopped */ }
+    this.keepAliveNodes = null;
+    const ctx = this.keepAliveCtx;
+    this.keepAliveCtx = null;
+    if (ctx) {
+      ctx.onstatechange = null;
+      ctx.close().catch(() => undefined);
+    }
+    const session = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession;
+    try {
+      if (session) session.type = 'auto';
+    } catch { /* optional */ }
+    try {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.setActionHandler('play', null);
+        navigator.mediaSession.setActionHandler('pause', null);
+        navigator.mediaSession.setActionHandler('stop', null);
+        navigator.mediaSession.setActionHandler('previoustrack', null);
+        navigator.mediaSession.setActionHandler('nexttrack', null);
+      }
+    } catch { /* optional */ }
+  }
+
+  private updateMediaSession(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: this.currentlyPlaying || this.playerTitle,
+        artist: this.selectedReciter?.name || 'Quran',
+        album: this.playerArabicName ? `${this.playerTitle} · ${this.playerArabicName}` : this.playerTitle,
+      });
+      navigator.mediaSession.playbackState = this.audioPaused ? 'paused' : 'playing';
+      navigator.mediaSession.setActionHandler('play', () => this.ngZone.run(() => {
+        const audio = this.audioPlayer;
+        this.markUserPlaying();
+        if (audio?.paused) {
+          audio.play().catch(() => this.scheduleResume(audio));
+        }
+      }));
+      navigator.mediaSession.setActionHandler('pause', () => this.ngZone.run(() => {
+        this.markUserPaused();
+        this.audioPlayer?.pause();
+      }));
+      navigator.mediaSession.setActionHandler('stop', () => this.ngZone.run(() => this.closeQuranPlayer()));
+      navigator.mediaSession.setActionHandler('previoustrack', () => this.ngZone.run(() => this.playerSkip(-1)));
+      navigator.mediaSession.setActionHandler('nexttrack', () => this.ngZone.run(() => this.playerSkip(1)));
+    } catch {
+      /* lock-screen controls are optional */
+    }
+  }
+
+  private cancelResumeLoop(): void {
+    if (this.resumeTimer != null) {
+      clearTimeout(this.resumeTimer);
+      this.resumeTimer = null;
+    }
+  }
+
+  private scheduleResume(audio: HTMLAudioElement): void {
+    if (!this.wantsPlayback || this.intentionalPause || this.suppressResume) return;
+    if (this.resumeTimer != null) return;
+    const delay = this.resumeAttempt === 0 ? 60 : Math.min(400 * this.resumeAttempt, 5000);
+    this.resumeTimer = setTimeout(() => this.tryResumePlayback(audio), delay);
+  }
+
+  private tryResumePlayback(audio: HTMLAudioElement): void {
+    this.resumeTimer = null;
+    if (this.suppressResume || !this.wantsPlayback || this.intentionalPause) return;
+    const current = this.audioPlayer;
+    if (!current || current.ended) return;
+    if (audio !== current) {
+      if (current.paused) this.scheduleResume(current);
+      return;
+    }
+    if (!current.paused) {
+      this.resumeAttempt = 0;
+      this.audioRecovering = false;
+      this.resumeBlocked = false;
+      return;
+    }
+    this.resumeAttempt += 1;
+    if (this.resumeAttempt > 1) {
+      this.audioPaused = true;
+      this.audioRecovering = true;
+      this.changeDetector.markForCheck();
+    }
+    current.play().then(() => {
+      this.resumeAttempt = 0;
+      this.audioRecovering = false;
+      this.resumeBlocked = false;
+      this.ngZone.run(() => {
+        this.audioPaused = false;
+        this.isPlaying = true;
+        this.changeDetector.markForCheck();
+      });
+    }).catch((error: { name?: string }) => {
+      if (error?.name === 'NotAllowedError') this.resumeBlocked = true;
+      this.ngZone.run(() => this.changeDetector.markForCheck());
+      this.scheduleResume(current);
+    });
+  }
+
+  private recoverFromInterruption(): void {
+    if (!this.wantsPlayback || this.intentionalPause || this.suppressResume) return;
+    const state = this.keepAliveCtx?.state as string | undefined;
+    if (this.keepAliveCtx && (state === 'suspended' || state === 'interrupted')) {
+      this.keepAliveCtx.resume().catch(() => undefined);
+    }
+    const audio = this.audioPlayer;
+    if (audio && audio.paused && !audio.ended) this.scheduleResume(audio);
+  }
+
+  private completeTimedPlayback(): void {
+    if (this.timedCompletionAnnounced) return;
+    this.timedCompletionAnnounced = true;
+    this.toastService.info('Listening time is complete.');
+    this.closeQuranPlayer();
   }
 
   /**
@@ -3903,8 +4678,10 @@ getSurahName(surahNumber: string | number): string {
     this.currentPlayingVerse = verseNumber;
 
     try {
-      // Create a new audio element for this verse
+      this.silenceCurrentAudio();
       const audio = new Audio(audioUrl);
+      this.audioPlayer = audio;
+      this.setupAudioEvents(false);
       
       // Wait for the audio to be loaded
       await new Promise<void>((resolve, reject) => {
@@ -3916,6 +4693,7 @@ getSurahName(surahNumber: string | number): string {
       // Set up the ended handler before playing
       const playNextVerse = () => {
         audio.removeEventListener('ended', playNextVerse);
+        if (!this.isPlayingAssignmentAudio) return;
         // Play next verse after a small delay
         setTimeout(() => {
           this.playVerseSequence(surah, verses, currentIndex + 1, autoScroll);
@@ -3927,14 +4705,8 @@ getSurahName(surahNumber: string | number): string {
       // Play the audio
       await audio.play();
       
-      // Store reference to current audio
-      if (this.audioPlayer) {
-        this.audioPlayer.pause();
-      }
-      this.audioPlayer = audio;
       this.isPlaying = true;
       this.audioPaused = false;
-      this.setupAudioEvents();
       this.changeDetector.markForCheck();
 
     } catch (error: any) {

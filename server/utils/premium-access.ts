@@ -70,3 +70,33 @@ export function evaluatePremiumAccess(
 export function hasPremiumAccess(claims: PremiumClaims | undefined | null, now: Date = new Date()): boolean {
     return evaluatePremiumAccess(claims, now).granted;
 }
+
+export interface SubscriptionRecordLike {
+    status?: string | null;
+    currentPeriodEnd?: Date | string | null;
+}
+
+/**
+ * The same rule applied to a UserSubscription row. The status string alone is not
+ * enough: a row stays 'trialing' or 'active' after its period has ended whenever the
+ * Stripe event that closes or renews it never reaches the webhook.
+ */
+export function subscriptionRecordGrantsPremium(
+    record: SubscriptionRecordLike | undefined | null,
+    now: Date = new Date()
+): boolean {
+    if (!record || (record.status !== 'active' && record.status !== 'trialing')) {
+        return false;
+    }
+
+    if (!record.currentPeriodEnd) {
+        return true;
+    }
+
+    const endMs = new Date(record.currentPeriodEnd).getTime();
+    if (!Number.isFinite(endMs)) {
+        return true;
+    }
+
+    return now.getTime() <= endMs + GRACE_SECONDS * 1000;
+}

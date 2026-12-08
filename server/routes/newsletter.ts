@@ -35,6 +35,13 @@ function getRandomVerse(surah: number): number {
   return Math.floor(Math.random() * maxVerse) + 1;
 }
 
+const TAFSIR_EXPLORER_EDITION = 'en-ibn-kathir';
+
+function buildTafsirExplorerUrl(surah: number, verse: number): string {
+  const baseUrl = (process.env['APP_URL'] || 'https://nura-ai.app').replace(/\/$/, '');
+  return `${baseUrl}/tafsir/read/${TAFSIR_EXPLORER_EDITION}/${surah}/${verse}`;
+}
+
 function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
@@ -502,7 +509,8 @@ router.get('/approve/:contentId', async (req: Request, res: Response) => {
           surahName: pending.surahName,
           verseText: pending.verseText,
           usedScholarlySources: pending.usedScholarlySources,
-          reflection: pending.reflection
+          reflection: pending.reflection,
+          tafsirUrl: buildTafsirExplorerUrl(pending.surah, pending.verse)
         }, { timeout: 15000 });
       } catch (webhookError) {
         console.error('[Newsletter] Failed to trigger n8n webhook:', webhookError);
@@ -646,7 +654,8 @@ router.post('/tafsir-reflection', async (req: Request, res: Response) => {
       surahName,
       verseText: verseText || undefined,
       usedScholarlySources: !!tafsirText,
-      reflection
+      reflection,
+      tafsirUrl: buildTafsirExplorerUrl(surah, verse)
     });
   } catch (error) {
     console.error('[Newsletter] Error generating tafsir reflection:', error);
@@ -765,7 +774,8 @@ router.post('/generate', async (req: Request, res: Response) => {
         surahName,
         verseText: verseText || undefined,
         usedScholarlySources: !!tafsirText,
-        reflection
+        reflection,
+        tafsirUrl: buildTafsirExplorerUrl(surah, verse)
       }
     });
   } catch (error) {
@@ -801,7 +811,8 @@ router.get('/pending/:contentId', async (req: Request, res: Response) => {
         surahName: pending.surahName,
         verseText: pending.verseText,
         usedScholarlySources: pending.usedScholarlySources,
-        reflection: pending.reflection
+        reflection: pending.reflection,
+        tafsirUrl: buildTafsirExplorerUrl(pending.surah, pending.verse)
       }
     });
   } catch (error) {

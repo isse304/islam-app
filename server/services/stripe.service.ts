@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { auth } from '../config/firebase';
 import { EmailService } from './email.service';
 import { UserSubscription, IUserSubscription } from '../models/UserSubscription';
+import { hasPremiumAccess, subscriptionRecordGrantsPremium } from '../utils/premium-access';
 import dotenv from 'dotenv';
 
 dotenv.config(); // Load environment variables
@@ -67,7 +68,9 @@ export class StripeService {
         const isTestMode = process.env['STRIPE_SECRET_KEY']?.startsWith('sk_test_');
         // -------------------------
 
-        if (userSubscription && userSubscription.stripeCustomerId && !isTestMode) { // <-- Check for !isTestMode
+        const hasRealCustomer = typeof userSubscription?.stripeCustomerId === 'string'
+            && userSubscription.stripeCustomerId.startsWith('cus_');
+        if (userSubscription && hasRealCustomer && !isTestMode) { // <-- Check for !isTestMode
             // Only use existing customer ID if NOT in test mode OR if it's guaranteed to be a test customer ID
             // For simplicity, we'll just force new customer creation in test mode if an ID is found
             stripeCustomerId = userSubscription.stripeCustomerId;
@@ -158,7 +161,7 @@ export class StripeService {
         // console.log(`[Stripe] Attempting to create portal session for user ${userId}`);
         const userSubscription = await UserSubscription.findOne({ userId });
 
-        if (!userSubscription || !userSubscription.stripeCustomerId) {
+        if (!userSubscription || !userSubscription.stripeCustomerId || !userSubscription.stripeCustomerId.startsWith('cus_')) {
             // console.error(`[Stripe] Stripe Customer ID not found for user ${userId}`);
             throw new Error('Stripe Customer ID not found for this user.');
         }
@@ -182,6 +185,77 @@ export class StripeService {
     async getSubscriptionStatus(userId: string): Promise<string> {
         const userSubscription = await UserSubscription.findOne({ userId });
         return userSubscription?.status || 'inactive';
+    }
+
+    /**
+     * Subscription state as the paywall should report it.
+     *
+     * Premium features are gated on the Firebase claims, which carry the period end.
+     * The MongoDB row only changes when a Stripe webhook arrives, so a missed renewal,
+     * trial conversion or cancellation leaves it at 'trialing' or 'active' after the
+     * period has ended. Reporting that status made the paywall say premium while every
+     * feature refused access. A row in that state is refreshed from Stripe here, and
+     * the answer is only premium when the claims agree.
+     */
+    async getEffectiveSubscription(userId: string): Promise<{ status: string; isPremium: boolean }> {
+        const isLive = (sub: IUserSubscription | null) => sub?.status === 'active' || sub?.status === 'trialing';
+
+        let userSub: IUserSubscription | null = await UserSubscription.findOne({ userId });
+        if (userSub && isLive(userSub) && !subscriptionRecordGrantsPremium(userSub)) {
+            userSub = (await this.syncSubscriptionFromStripe(userSub)) ?? userSub;
+        }
+        const recordGrants = subscriptionRecordGrantsPremium(userSub);
+
+        let claimsGrant = recordGrants;
+        try {
+            const claims = (await auth.getUser(userId)).customClaims || {};
+            claimsGrant = hasPremiumAccess(claims);
+            // A paid-up row whose claims deny access: rewrite the claims from the row.
+            // Rows without an end date are skipped, since that would become an open-ended grant.
+            if (!claimsGrant && recordGrants && userSub?.currentPeriodEnd) {
+                await this.updateFirebaseClaims(userId, userSub.status, userSub.currentPeriodEnd);
+                claimsGrant = true;
+            }
+        } catch (error: any) {
+            console.error(`[Subscription] Could not read or repair claims for user ${userId}:`, error.message);
+        }
+
+        if (claimsGrant) {
+            return { status: recordGrants && userSub ? userSub.status : 'active', isPremium: true };
+        }
+        return { status: !userSub || isLive(userSub) ? 'inactive' : userSub.status, isPremium: false };
+    }
+
+    /**
+     * Replaces a stale row (and the claims) with what Stripe currently reports for the
+     * customer. Returns null when there is nothing to consult: manual grants have no
+     * Stripe customer, and a failed lookup must not change anything.
+     */
+    private async syncSubscriptionFromStripe(userSub: IUserSubscription): Promise<IUserSubscription | null> {
+        const customerId = userSub.stripeCustomerId;
+        if (typeof customerId !== 'string' || !customerId.startsWith('cus_')) {
+            return null;
+        }
+
+        try {
+            const { data } = await this.stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 });
+            const newestFirst = [...data].sort((a, b) => b.created - a.created);
+            const current = newestFirst.find(s => s.status === 'active' || s.status === 'trialing') ?? newestFirst[0];
+            if (!current) {
+                return null;
+            }
+
+            const updated = await this.updateUserSubscriptionStatus(userSub.userId, current);
+            if (!updated) {
+                return null;
+            }
+            await this.updateFirebaseClaims(userSub.userId, updated.status, updated.currentPeriodEnd ?? null);
+            console.log(`[Stripe Sync] Refreshed stale subscription for user ${userSub.userId}: ${userSub.status} -> ${updated.status}`);
+            return updated;
+        } catch (error: any) {
+            console.error(`[Stripe Sync] Could not refresh subscription for user ${userSub.userId}:`, error.message);
+            return null;
+        }
     }
 
     async handleWebhookEvent(req: Request, res: Response): Promise<void> {

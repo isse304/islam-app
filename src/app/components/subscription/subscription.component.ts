@@ -145,12 +145,10 @@ export class SubscriptionComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       });
 
-      await this.firebaseAuthService.refreshAuth();
-      
-      // Give the token refresh a moment to propagate
-      await new Promise(resolve => setTimeout(resolve, 500));
-      
+      // Ask the server first: it re-checks the subscription and can rewrite the
+      // account's claims. Refreshing the token before that would miss the change.
       const response = await firstValueFrom(this.stripeService.getSubscriptionStatus());
+      await this.firebaseAuthService.refreshAuth();
       
       if (response.status === 'active' || response.plan === 'premium') {
         this.subscriptionStatus = {
@@ -215,11 +213,17 @@ export class SubscriptionComponent implements OnInit, OnDestroy {
 
       this.subscriptionStatus = {
         status: response.status === 'canceled' ? 'canceled' :
-               response.status === 'active' ? 'active' : 'inactive',
+               response.plan === 'premium' ? 'active' : 'inactive',
         plan: response.plan,
         features: response.features
       };
       this.ngZone.run(() => { this.cdr.detectChanges(); }); 
+
+      // The server may have just repaired this account's claims. Pick them up now
+      // rather than leaving the rest of the app on a token that still says free.
+      if (response.plan === 'premium' && this.currentUser && !this.currentUser.isPremium) {
+        await this.firebaseAuthService.refreshAuth().catch(() => undefined);
+      }
 
     } catch (error: any) {
       // console.error('[SubComp LSS] catch: Error loading subscription status:', error);
