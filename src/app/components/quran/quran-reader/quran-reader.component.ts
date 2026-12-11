@@ -51,7 +51,13 @@ import { ProgressService } from 'src/app/services/progress.service';
 import { SubmissionService } from 'src/app/services/submission.service';
 import { AudioRecordingService } from 'src/app/services/audio-recording.service';
 import { AudioUploadService } from 'src/app/services/audio-upload.service';
-import { ListeningHistoryService, ListeningKind, ListeningSession } from 'src/app/services/listening-history.service';
+import {
+  ActiveListeningPlay,
+  ListeningHistoryService,
+  ListeningKind,
+  ListeningMode,
+  ListeningSequence,
+} from 'src/app/services/listening-history.service';
 import { Firestore } from '@angular/fire/firestore';
 
 interface SearchSuggestion {
@@ -384,15 +390,31 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   /** Hours to keep reciting. Null plays until the listener stops it. */
   public listenHours: number | null = null;
-  public listenHoursDraft = 8;
+  public listenHoursDraft = 1;
+  /** Total passes to play. Null when the mode is not "count". */
+  public repeatTarget: number | null = null;
+  public repeatPassesDone = 0;
+  public listenMode: ListeningMode = 'once';
+  public repeatCountDraft = 7;
+  public playScope: 'surah' | 'range' | 'verse' = 'surah';
+  public followAlong = false;
+  public singleVerse = 1;
+  public expandedSequenceId: string | null = null;
+  public readonly countPresets = [3, 7, 11, 21, 41, 100];
+  public readonly hourPresets = [0.5, 1, 2, 4, 8];
+  public readonly formatDuration = ListeningHistoryService.formatDuration;
   public listenRemainingLabel = '';
   public finishingCurrentUnit = false;
   public audioRecovering = false;
   public resumeBlocked = false;
   public playerSheet: 'none' | 'timer' | 'history' = 'none';
   public showHistoryInDialog = false;
-  public listeningHistory: ListeningSession[] = [];
-  private listeningHistoryService = inject(ListeningHistoryService);
+  public listeningHistory: ListeningSequence[] = [];
+  public listeningHistoryService = inject(ListeningHistoryService);
+  private activePlay: ActiveListeningPlay | null = null;
+  private listenMeter: ReturnType<typeof setInterval> | null = null;
+  private listenMeterLast = 0;
+  private listenMeterPendingMs = 0;
   private activeSessionKind: ListeningKind | null = null;
   private activeSessionStart: number | null = null;
   private activeSessionEnd: number | null = null;
@@ -414,7 +436,12 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   private keepAliveCtx: AudioContext | null = null;
   private keepAliveNodes: { stop: () => void } | null = null;
   private playbackGuardsInstalled = false;
-  private readonly onForegroundAudio = (): void => this.recoverFromInterruption();
+  private readonly onForegroundAudio = (): void => {
+    this.saveListenedTime();
+    this.tickSessionClock();
+    this.recoverFromInterruption();
+  };
+  private readonly onPageHide = (): void => this.saveListenedTime();
   
   // Jump to verse feature
   public showJumpToVerseDialog: boolean = false;
@@ -655,6 +682,10 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
         // --- Post-Content Load Setup ---
         this.initialLoadComplete = true;
+
+        if (queryParams['listen']) {
+          this.openPlaybackFromHistory(String(queryParams['listen']));
+        }
 
         this.subscribeToRouteParams();
         // Load secondary data (bookmarks/history) in the background
@@ -1327,7 +1358,7 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     audio.setAttribute('playsinline', 'true');
     audio.setAttribute('webkit-playsinline', 'true');
     audio.preload = 'auto';
-    audio.loop = closeOnEnded && this.isRepeatEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
+    audio.loop = closeOnEnded && this.nativeLoopAllowed;
 
     audio.addEventListener('timeupdate', this.onTimeUpdate);
     audio.addEventListener('loadedmetadata', this.onLoadedMetadata);
@@ -1351,6 +1382,7 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
       this.duration = this.formatTime(this.audioPlayer.duration);
       this.progress = (this.audioPlayer.currentTime / this.audioPlayer.duration) * 100;
       this.updateRecitingVerse(this.audioPlayer.currentTime);
+      this.checkSessionDeadline();
       this.changeDetector.markForCheck(); // Ensure change detection runs
     });
   };
@@ -1374,8 +1406,22 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
     this.ngZone.run(() => {
       if (this.isPlayingReaderAudio || this.isPlayingAssignmentAudio) return;
 
+      this.tickSessionClock();
       if (this.finishingCurrentUnit || this.stopAtEndOfSurahPass) {
         this.completeTimedPlayback();
+        return;
+      }
+
+      if (this.repeatTarget && this.wantsPlayback && this.audioPlayer) {
+        this.repeatPassesDone += 1;
+        if (this.repeatPassesDone >= this.repeatTarget) {
+          this.completeRepeatCount();
+          return;
+        }
+        const audio = this.audioPlayer;
+        audio.currentTime = 0;
+        audio.play().catch(() => this.scheduleResume(audio));
+        this.changeDetector.markForCheck();
         return;
       }
 
@@ -1486,6 +1532,7 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
 
   // Update the stopAndCloseAudioPlayer method
   async stopAndCloseAudioPlayer() {
+    this.endActivePlay();
     this.wantsPlayback = false;
     this.intentionalPause = true;
     this.cancelResumeLoop();
@@ -2251,9 +2298,10 @@ export class QuranReaderComponent implements OnInit, OnDestroy {
   }
 
   public toggleRepeat(): void {
+    this.repeatTarget = null;
     this.isRepeatEnabled = !this.isRepeatEnabled;
     if (this.audioPlayer && !this.isPlayingReaderAudio) {
-      this.audioPlayer.loop = this.isRepeatEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
+      this.audioPlayer.loop = this.nativeLoopAllowed;
     }
     if (this.isRepeatEnabled && this.wantsPlayback) {
       this.sessionPendingRemember = true;
@@ -3497,12 +3545,14 @@ getSurahName(surahNumber: string | number): string {
    */
   public openPlaybackOptions(): void {
     this.showPlaybackOptions = true;
+    this.showHistoryInDialog = false;
+    this.expandedSequenceId = null;
+    this.listeningHistory = this.listeningHistoryService.list();
     this.detectCurrentVerse();
-    // Initialize custom range to current surah's verse range
-    if (this.verses.length > 0) {
-      this.customRangeStart = 1;
-      this.customRangeEnd = this.verses.length;
-    }
+    const last = this.verses.length || 1;
+    this.customRangeStart = Math.min(this.currentVerse || 1, last);
+    this.customRangeEnd = last;
+    this.singleVerse = Math.min(this.currentVerse || 1, last);
     this.changeDetector.markForCheck();
   }
 
@@ -3550,60 +3600,135 @@ getSurahName(surahNumber: string | number): string {
     return null;
   }
 
-  /**
-   * Play from beginning (verse 1)
-   */
-  public playFromBeginning(): void {
-    this.closePlaybackOptions();
+  /** Opens the dialog filled in from a saved sequence, e.g. when arriving from the profile page. */
+  private openPlaybackFromHistory(sequenceId: string): void {
+    const sequence = this.listeningHistoryService.find(sequenceId);
+    this.ignoreNextQueryParamChange = true;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { listen: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    if (!sequence) return;
+    this.showPlaybackOptions = true;
+    this.listeningHistory = this.listeningHistoryService.list();
+    this.fillDialogFromSequence(sequence);
+    this.changeDetector.markForCheck();
+  }
+
+  private fillDialogFromSequence(sequence: ListeningSequence): void {
+    const reciter = this.reciters.find(item => item.id === sequence.reciterId);
+    if (reciter) this.selectedReciter = reciter;
+    this.listenMode = sequence.mode;
+    if (sequence.hours) this.listenHoursDraft = sequence.hours;
+    if (sequence.repeatCount) this.repeatCountDraft = sequence.repeatCount;
+    const lastVerse = this.surahs.find(s => s.number === sequence.surah)?.numberOfAyahs || this.verses.length;
+    if (sequence.kind === 'surah') {
+      this.playScope = 'surah';
+      this.followAlong = false;
+    } else if (sequence.kind === 'verse') {
+      this.playScope = 'verse';
+      this.singleVerse = sequence.startVerse || 1;
+    } else if (sequence.startVerse === 1 && lastVerse && sequence.endVerse === lastVerse) {
+      this.playScope = 'surah';
+      this.followAlong = true;
+    } else {
+      this.playScope = 'range';
+      this.customRangeStart = sequence.startVerse || 1;
+      this.customRangeEnd = sequence.endVerse || lastVerse || 1;
+    }
+  }
+
+  chooseReciter(reciterId: number): void {
+    const reciter = this.reciters.find(item => item.id === Number(reciterId));
+    if (!reciter || reciter.id === this.selectedReciter?.id) return;
+    this.selectedReciter = reciter;
+    this.savePreferences();
+    this.updateUrlParams(true);
+    this.changeDetector.markForCheck();
+  }
+
+  stepRepeatCount(delta: number): void {
+    this.repeatCountDraft = this.clampRepeatCount(this.repeatCountDraft + delta);
+  }
+
+  stepListenHours(delta: number): void {
+    this.listenHoursDraft = this.clampHours(this.listenHoursDraft + delta);
+  }
+
+  hoursLabel(hours: number): string {
+    return ListeningHistoryService.formatHours(hours);
+  }
+
+  get dialogSummary(): string {
+    let what: string;
+    if (this.playScope === 'surah') what = 'Whole surah';
+    else if (this.playScope === 'verse') what = `Ayah ${this.singleVerse}`;
+    else {
+      const [a, b] = this.orderedRange();
+      what = a === b ? `Ayah ${a}` : `Ayahs ${a}–${b}`;
+    }
+    switch (this.listenMode) {
+      case 'count': return `${what} · ${this.repeatCountDraft} times`;
+      case 'hours': return `${what} · for ${this.hoursLabel(this.listenHoursDraft)}`;
+      case 'nonstop': return `${what} · until you stop`;
+      default: return `${what} · once`;
+    }
+  }
+
+  startFromDialog(): void {
     if (this.verses.length === 0) {
-      this.toastService.showError('No verses loaded');
+      this.toastService.showError('Verses are still loading. Try again in a moment.');
       return;
     }
-    this.playReaderVerseRange(1, this.verses.length);
+    this.applyListenMode(this.listenMode);
+    this.closePlaybackOptions();
+    if (this.playScope === 'surah') {
+      if (this.followAlong) this.playReaderVerseRange(1, this.verses.length);
+      else this.playFullSurah();
+      return;
+    }
+    if (this.playScope === 'verse') {
+      const verse = this.verses.find(item => Number(item.number) === Number(this.singleVerse));
+      if (verse) this.playVerseAudio(verse);
+      return;
+    }
+    const [start, end] = this.orderedRange();
+    this.playReaderVerseRange(start, end);
   }
 
-  /**
-   * Play from current verse to end
-   */
-  public playFromCurrent(): void {
-    this.closePlaybackOptions();
-    if (this.verses.length === 0) {
-      this.toastService.showError('No verses loaded');
-      return;
-    }
-    this.detectCurrentVerse();
-    this.playReaderVerseRange(this.currentVerse, this.verses.length);
+  private orderedRange(): [number, number] {
+    const last = Math.max(1, this.verses.length);
+    const a = Math.min(Math.max(Number(this.customRangeStart) || 1, 1), last);
+    const b = Math.min(Math.max(Number(this.customRangeEnd) || last, 1), last);
+    return a <= b ? [a, b] : [b, a];
   }
 
-  /**
-   * Play custom range
-   */
-  public playCustomRange(): void {
-    // Convert to numbers (in case dropdown returns strings)
-    const startVerse = Number(this.customRangeStart);
-    const endVerse = Number(this.customRangeEnd);
-    
-    // Validate range
-    if (endVerse < startVerse) {
-      this.toastService.showError('End verse must be greater than or equal to start verse');
-      return;
-    }
-    
-    if (startVerse < 1 || endVerse > this.verses.length) {
-      this.toastService.showError('Invalid verse range');
-      return;
-    }
-    
-    this.closePlaybackOptions();
-    this.playReaderVerseRange(startVerse, endVerse);
+  private applyListenMode(mode: ListeningMode): void {
+    this.listenMode = mode;
+    this.listenHours = mode === 'hours' ? this.clampHours(this.listenHoursDraft) : null;
+    this.repeatTarget = mode === 'count' ? this.clampRepeatCount(this.repeatCountDraft) : null;
+    this.repeatPassesDone = 0;
+    const loop = mode === 'hours' || mode === 'nonstop';
+    this.isRepeatEnabled = loop;
+    this.isReaderLoopEnabled = loop;
   }
 
-  /**
-   * Play full surah in background (no verse tracking)
-   */
-  public playFullSurahBackground(): void {
-    this.closePlaybackOptions();
-    this.playFullSurah(); // Use existing method
+  private clampRepeatCount(value: number): number {
+    return Math.min(999, Math.max(1, Math.round(Number(value) || 1)));
+  }
+
+  private clampHours(value: number): number {
+    const quarterHours = Math.round((Number(value) || 0.25) * 4) / 4;
+    return Math.min(24, Math.max(0.25, quarterHours));
+  }
+
+  private currentListenMode(): ListeningMode {
+    if (this.listenHours != null && this.listenHours > 0) return 'hours';
+    if (this.repeatTarget) return 'count';
+    const loop = this.activeSessionKind === 'range' ? this.isReaderLoopEnabled : this.isRepeatEnabled;
+    return loop ? 'nonstop' : 'once';
   }
 
   /**
@@ -3695,6 +3820,19 @@ getSurahName(surahNumber: string | number): string {
     
     // Check if reached end of playlist
     if (currentIndex >= verses.length) {
+      this.tickSessionClock();
+      if (this.repeatTarget && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass) {
+        this.repeatPassesDone += 1;
+        if (this.repeatPassesDone >= this.repeatTarget) {
+          this.completeRepeatCount();
+          return;
+        }
+        this.changeDetector.markForCheck();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
+        this.playReaderVerseSequence(surah, verses, 0, autoScroll);
+        return;
+      }
       const keepLooping = this.isReaderLoopEnabled && !this.finishingCurrentUnit && !this.stopAtEndOfSurahPass;
       if (keepLooping) {
         // Loop back to beginning
@@ -3705,6 +3843,7 @@ getSurahName(surahNumber: string | number): string {
         this.completeTimedPlayback();
       } else {
         // End playback
+        this.endActivePlay();
         this.wantsPlayback = false;
         this.intentionalPause = true;
         this.stopSessionClock();
@@ -3787,6 +3926,7 @@ getSurahName(surahNumber: string | number): string {
       audio.addEventListener('ended', async () => {
         if (generation !== this.readerGeneration || !this.isPlayingReaderAudio) return;
 
+        this.tickSessionClock();
         if (this.finishingCurrentUnit) {
           this.completeTimedPlayback();
           return;
@@ -3814,6 +3954,7 @@ getSurahName(surahNumber: string | number): string {
    * Stop reader audio playback
    */
   public stopReaderAudio(): void {
+    this.endActivePlay();
     this.readerGeneration++;
     this.isPlayingReaderAudio = false;
     this.wantsPlayback = false;
@@ -3947,6 +4088,7 @@ getSurahName(surahNumber: string | number): string {
    * Toggle loop mode for reader playback
    */
   public toggleReaderLoop(): void {
+    this.repeatTarget = null;
     this.isReaderLoopEnabled = !this.isReaderLoopEnabled;
     this.toastService.success(
       this.isReaderLoopEnabled ? 'Loop on. This passage will keep playing.' : 'Loop off.'
@@ -4004,10 +4146,14 @@ getSurahName(surahNumber: string | number): string {
     return direction < 0 ? 'Prev' : 'Next';
   }
 
+  get repeatProgressLabel(): string {
+    if (!this.repeatTarget) return '';
+    const current = Math.min(this.repeatPassesDone + 1, this.repeatTarget);
+    return `${current} of ${this.repeatTarget}`;
+  }
+
   formatHours(hours: number | null): string {
-    if (hours == null) return 'Until you stop';
-    const rounded = Math.round(hours * 100) / 100;
-    return `${rounded} ${rounded === 1 ? 'hour' : 'hours'}`;
+    return hours == null ? 'Until you stop' : ListeningHistoryService.formatHours(hours);
   }
 
   playedAgo(timestamp: number): string {
@@ -4020,28 +4166,50 @@ getSurahName(surahNumber: string | number): string {
     return days === 1 ? 'Yesterday' : `${days} days ago`;
   }
 
-  sessionTitle(session: ListeningSession): string {
-    const name = session.surahEnglish || `Surah ${session.surah}`;
-    if (session.kind === 'surah') return `${name} · full surah`;
-    if (session.kind === 'verse' || session.startVerse === session.endVerse) {
-      return `${name} · verse ${session.startVerse}`;
-    }
-    return `${name} · verses ${session.startVerse}–${session.endVerse}`;
-  }
-
-  sessionMeta(session: ListeningSession): string {
-    return `${this.formatHours(session.hours)} · ${session.reciterName || 'Reciter'}`;
-  }
-
   toggleHistoryInDialog(): void {
     this.showHistoryInDialog = !this.showHistoryInDialog;
-    if (this.showHistoryInDialog) this.listeningHistory = this.listeningHistoryService.list();
+  }
+
+  toggleSequenceDetails(id: string): void {
+    this.expandedSequenceId = this.expandedSequenceId === id ? null : id;
   }
 
   openPlayerSheet(sheet: 'timer' | 'history'): void {
     this.playerSheet = this.playerSheet === sheet ? 'none' : sheet;
-    if (sheet === 'timer') this.listenHoursDraft = this.listenHours ?? 8;
-    if (sheet === 'history') this.listeningHistory = this.listeningHistoryService.list();
+    if (sheet === 'timer') {
+      this.listenMode = this.currentListenMode();
+      if (this.listenHours) this.listenHoursDraft = this.listenHours;
+      if (this.repeatTarget) this.repeatCountDraft = this.repeatTarget;
+    }
+    if (sheet === 'history') {
+      this.listeningHistory = this.listeningHistoryService.list();
+      this.expandedSequenceId = null;
+    }
+    this.changeDetector.markForCheck();
+  }
+
+  /** Applies the mode picked in the player's sheet to the recitation that is already playing. */
+  applyModeToCurrentSession(): void {
+    if (this.listenMode === 'hours') {
+      this.setListenHours(this.listenHoursDraft);
+      return;
+    }
+    this.listenHours = null;
+    this.finishingCurrentUnit = false;
+    this.stopAtEndOfSurahPass = false;
+    this.timedCompletionAnnounced = false;
+    this.repeatTarget = this.listenMode === 'count' ? this.clampRepeatCount(this.repeatCountDraft) : null;
+    this.repeatPassesDone = 0;
+    const loop = this.listenMode === 'nonstop';
+    this.isRepeatEnabled = loop;
+    this.isReaderLoopEnabled = loop;
+    if (this.audioPlayer && !this.isPlayingReaderAudio) this.audioPlayer.loop = this.nativeLoopAllowed;
+    if (this.wantsPlayback) {
+      this.restartSessionClock();
+      this.sessionPendingRemember = true;
+      this.notePlaybackStarted();
+    }
+    this.playerSheet = 'none';
     this.changeDetector.markForCheck();
   }
 
@@ -4055,27 +4223,24 @@ getSurahName(surahNumber: string | number): string {
       hours = rounded;
     }
     this.listenHours = hours;
+    this.listenMode = hours != null ? 'hours' : this.listenMode;
+    this.repeatTarget = null;
+    this.repeatPassesDone = 0;
     this.finishingCurrentUnit = false;
     this.stopAtEndOfSurahPass = false;
     this.timedCompletionAnnounced = false;
     if (hours != null && this.wantsPlayback) {
       if (this.isPlayingReaderAudio || this.activeSessionKind === 'range') this.isReaderLoopEnabled = true;
-      if (!this.isPlayingReaderAudio) {
-        this.isRepeatEnabled = true;
-        if (this.audioPlayer) this.audioPlayer.loop = true;
-      }
+      if (!this.isPlayingReaderAudio) this.isRepeatEnabled = true;
       this.restartSessionClock();
       this.sessionPendingRemember = true;
       this.notePlaybackStarted();
     } else if (this.wantsPlayback) {
       this.restartSessionClock();
     }
+    if (this.audioPlayer && !this.isPlayingReaderAudio) this.audioPlayer.loop = this.nativeLoopAllowed;
     this.playerSheet = 'none';
     this.changeDetector.markForCheck();
-  }
-
-  applyCustomHours(): void {
-    this.setListenHours(Number(this.listenHoursDraft));
   }
 
   togglePlayerRepeat(): void {
@@ -4128,16 +4293,19 @@ getSurahName(surahNumber: string | number): string {
     this.changeDetector.markForCheck();
   }
 
-  async replayListeningSession(session: ListeningSession): Promise<void> {
+  async replayListeningSession(session: ListeningSequence): Promise<void> {
     this.playerSheet = 'none';
     this.showHistoryInDialog = false;
     this.closePlaybackOptions();
-    this.listenHours = session.hours;
-    this.isRepeatEnabled = session.kind !== 'range' && (session.repeat || session.hours != null);
-    this.isReaderLoopEnabled = session.kind === 'range' && (session.repeat || session.hours != null);
+    if (session.hours) this.listenHoursDraft = session.hours;
+    if (session.repeatCount) this.repeatCountDraft = session.repeatCount;
+    this.applyListenMode(session.mode);
 
     const reciter = this.reciters.find(item => item.id === session.reciterId);
-    if (reciter) this.selectedReciter = reciter;
+    if (reciter && reciter.id !== this.selectedReciter?.id) {
+      this.selectedReciter = reciter;
+      this.savePreferences();
+    }
 
     if (this.currentSurah !== session.surah || !this.verses?.length) {
       try {
@@ -4175,6 +4343,7 @@ getSurahName(surahNumber: string | number): string {
   }
 
   clearListeningHistory(): void {
+    if (!confirm('Clear all listening history?')) return;
     this.listeningHistoryService.clear();
     this.listeningHistory = [];
   }
@@ -4193,9 +4362,11 @@ getSurahName(surahNumber: string | number): string {
     document.addEventListener('visibilitychange', this.onForegroundAudio);
     window.addEventListener('pageshow', this.onForegroundAudio);
     window.addEventListener('focus', this.onForegroundAudio);
+    window.addEventListener('pagehide', this.onPageHide);
   }
 
   private teardownPlaybackGuards(): void {
+    this.endActivePlay();
     this.wantsPlayback = false;
     this.intentionalPause = true;
     this.cancelResumeLoop();
@@ -4205,6 +4376,7 @@ getSurahName(surahNumber: string | number): string {
     document.removeEventListener('visibilitychange', this.onForegroundAudio);
     window.removeEventListener('pageshow', this.onForegroundAudio);
     window.removeEventListener('focus', this.onForegroundAudio);
+    window.removeEventListener('pagehide', this.onPageHide);
     this.playbackGuardsInstalled = false;
   }
 
@@ -4238,7 +4410,11 @@ getSurahName(surahNumber: string | number): string {
     if (this.listenHours != null && this.listenHours > 0) {
       if (kind === 'range') this.isReaderLoopEnabled = true;
       else this.isRepeatEnabled = true;
+    } else if (this.repeatTarget) {
+      this.isReaderLoopEnabled = false;
+      this.isRepeatEnabled = false;
     }
+    this.repeatPassesDone = 0;
     if (!preserve) {
       this.sessionPendingRemember = true;
       this.finishingCurrentUnit = false;
@@ -4309,6 +4485,27 @@ getSurahName(surahNumber: string | number): string {
     if (this.audioPlayer?.loop) this.audioPlayer.loop = false;
   }
 
+  /**
+   * Timed sessions never use the element's native loop. Phones suspend timers while the
+   * screen is locked, so the time limit is enforced from the `ended` event of each pass instead.
+   */
+  private get nativeLoopAllowed(): boolean {
+    return this.isRepeatEnabled
+      && this.sessionLimitMs == null
+      && (this.listenHours == null || this.listenHours <= 0)
+      && !this.finishingCurrentUnit
+      && !this.stopAtEndOfSurahPass;
+  }
+
+  private lastDeadlineCheck = 0;
+
+  private checkSessionDeadline(): void {
+    const now = Date.now();
+    if (now - this.lastDeadlineCheck < 1000) return;
+    this.lastDeadlineCheck = now;
+    this.tickSessionClock();
+  }
+
   private freezeListeningTimer(): void {
     if (this.timerFrozenAt == null && this.sessionStartedAt != null) {
       this.timerFrozenAt = Date.now();
@@ -4338,10 +4535,9 @@ getSurahName(surahNumber: string | number): string {
   private notePlaybackStarted(): void {
     if (!this.sessionPendingRemember || !this.activeSessionKind) return;
     this.sessionPendingRemember = false;
-    const repeat = this.activeSessionKind === 'range' ? this.isReaderLoopEnabled : this.isRepeatEnabled;
-    const worthSaving = this.listenHours != null || repeat || this.activeSessionKind !== 'verse';
-    if (!worthSaving) return;
-    this.listeningHistoryService.remember({
+    this.endActivePlay();
+    const mode = this.currentListenMode();
+    this.activePlay = this.listeningHistoryService.startPlay({
       surah: this.currentSurah,
       surahEnglish: this.currentSurahDetails?.englishName || `Surah ${this.currentSurah}`,
       surahArabic: this.currentSurahDetails?.name || '',
@@ -4350,10 +4546,58 @@ getSurahName(surahNumber: string | number): string {
       kind: this.activeSessionKind,
       startVerse: this.activeSessionStart,
       endVerse: this.activeSessionEnd,
-      repeat,
-      hours: this.listenHours,
+      mode,
+      hours: mode === 'hours' ? this.listenHours : null,
+      repeatCount: mode === 'count' ? this.repeatTarget : null,
     });
     this.listeningHistory = this.listeningHistoryService.list();
+    this.startListenMeter();
+  }
+
+  /** Counts only time the audio is actually playing, so pauses and interruptions are excluded. */
+  private startListenMeter(): void {
+    this.listenMeterLast = Date.now();
+    this.listenMeterPendingMs = 0;
+    if (this.listenMeter) return;
+    this.ngZone.runOutsideAngular(() => {
+      this.listenMeter = setInterval(() => this.tickListenMeter(), 1000);
+    });
+  }
+
+  private tickListenMeter(): void {
+    this.measureListening();
+    if (this.listenMeterPendingMs >= 10000) this.saveListenedTime();
+  }
+
+  private measureListening(): void {
+    const now = Date.now();
+    const audio = this.audioPlayer;
+    // Background tabs throttle timers; cap the gap so a sleeping device is not counted.
+    if (this.activePlay && audio && !audio.paused && !audio.ended) {
+      this.listenMeterPendingMs += Math.min(now - this.listenMeterLast, 5 * 60 * 1000);
+    }
+    this.listenMeterLast = now;
+  }
+
+  private saveListenedTime(): void {
+    if (!this.activePlay) return;
+    this.measureListening();
+    if (this.listenMeterPendingMs > 0) {
+      this.listeningHistoryService.addListened(this.activePlay, Math.round(this.listenMeterPendingMs));
+    }
+    this.listenMeterPendingMs = 0;
+  }
+
+  private endActivePlay(): void {
+    if (this.activePlay) {
+      this.saveListenedTime();
+      this.activePlay = null;
+      this.listeningHistory = this.listeningHistoryService.list();
+    }
+    if (this.listenMeter) {
+      clearInterval(this.listenMeter);
+      this.listenMeter = null;
+    }
   }
 
   private configureAudioSessionType(): void {
@@ -4513,11 +4757,16 @@ getSurahName(surahNumber: string | number): string {
     if (audio && audio.paused && !audio.ended) this.scheduleResume(audio);
   }
 
-  private completeTimedPlayback(): void {
+  private completeTimedPlayback(message = 'Listening time is complete.'): void {
     if (this.timedCompletionAnnounced) return;
     this.timedCompletionAnnounced = true;
-    this.toastService.info('Listening time is complete.');
+    this.toastService.info(message);
     this.closeQuranPlayer();
+  }
+
+  private completeRepeatCount(): void {
+    const times = this.repeatTarget ?? 1;
+    this.completeTimedPlayback(`Finished — played ${times} ${times === 1 ? 'time' : 'times'}.`);
   }
 
   /**

@@ -184,6 +184,82 @@
         </div>
       </mat-tab>
 
+      <!-- ── Listening ── -->
+      <mat-tab>
+        <ng-template mat-tab-label>
+          <div class="tab-lbl"><mat-icon>headphones</mat-icon><span>Listening</span></div>
+        </ng-template>
+        <div class="tab-pad">
+          <div class="prof-card">
+
+            <div *ngIf="listeningSequences.length === 0" class="prof-empty">
+              <mat-icon>headphones</mat-icon>
+              <h3>No Listening History</h3>
+              <p>Recitations you play in the Quran reader appear here with the reciter, ayahs, how many times you played them and how long you listened.</p>
+            </div>
+
+            <ng-container *ngIf="listeningSequences.length > 0">
+              <div class="listen-summary">
+                <div><strong>{{ formatDuration(listeningTotalMs) }}</strong><span>Total listened</span></div>
+                <div><strong>{{ listeningPlayCount }}</strong><span>{{ listeningPlayCount === 1 ? 'Play' : 'Plays' }}</span></div>
+                <div><strong>{{ listeningSequences.length }}</strong><span>Recitations</span></div>
+              </div>
+
+              <div class="prof-list-section">
+                <h4>Listening History</h4>
+                <div *ngFor="let seq of listeningSequences" class="listen-item">
+                  <div class="prof-list-item" (click)="toggleListeningDetails(seq.id)" [attr.aria-expanded]="expandedListeningId === seq.id">
+                    <div class="prof-list-item__body">
+                      <span class="prof-list-item__title">
+                        {{ seq.surahEnglish }}
+                        <span class="listen-arabic" *ngIf="seq.surahArabic">{{ seq.surahArabic }}</span>
+                      </span>
+                      <span class="prof-list-item__sub">{{ listening.versesLabel(seq) | titlecase }} · {{ seq.reciterName || 'Reciter' }} · {{ listening.modeLabel(seq) }}</span>
+                      <span class="listen-stats">
+                        <span><mat-icon>replay</mat-icon>{{ seq.plays.length }} {{ seq.plays.length === 1 ? 'play' : 'plays' }}</span>
+                        <span><mat-icon>schedule</mat-icon>{{ formatDuration(listening.totalListenedMs(seq)) }} listened</span>
+                      </span>
+                      <span class="prof-list-item__time">Last played {{ listening.lastPlayedAt(seq) | date:'MMM d, y, h:mm a' }}</span>
+                    </div>
+                    <div class="prof-list-item__actions">
+                      <button mat-icon-button matTooltip="Play again with the same settings" (click)="playListeningAgain(seq); $event.stopPropagation()">
+                        <mat-icon>play_arrow</mat-icon>
+                      </button>
+                      <button mat-icon-button [matTooltip]="expandedListeningId === seq.id ? 'Hide plays' : 'Show every play'" (click)="toggleListeningDetails(seq.id); $event.stopPropagation()">
+                        <mat-icon>{{ expandedListeningId === seq.id ? 'expand_less' : 'expand_more' }}</mat-icon>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="listen-plays" *ngIf="expandedListeningId === seq.id">
+                    <div class="listen-plays__row listen-plays__row--head">
+                      <span>Played on</span>
+                      <span>Listened</span>
+                    </div>
+                    <div class="listen-plays__row" *ngFor="let play of seq.plays">
+                      <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
+                      <span>{{ formatDuration(play.listenedMs) }}</span>
+                    </div>
+                    <button mat-button color="warn" (click)="removeListening(seq)">
+                      <mat-icon class="delete-icon">delete</mat-icon>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="prof-list-footer">
+                <button mat-stroked-button color="warn" (click)="clearListeningHistory()">
+                  <mat-icon>delete_sweep</mat-icon>
+                  Clear Listening History
+                </button>
+              </div>
+            </ng-container>
+
+          </div>
+        </div>
+      </mat-tab>
+
       <!-- ── Account ── -->
       <mat-tab>
         <ng-template mat-tab-label>

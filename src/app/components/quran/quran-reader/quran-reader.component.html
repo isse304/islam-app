@@ -240,159 +240,112 @@
 </div>
 
 <!-- Playback Options Dialog -->
-<div *ngIf="showPlaybackOptions" 
-     class="fixed inset-0 bg-black/50 z-[200] flex items-center justify-center p-4"
-     (click)="closePlaybackOptions()">
-  <div class="bg-gradient-to-br from-[#FAF3E0] via-[#E6DACE] to-[#D3C1BD] dark:from-[#1A365D] dark:via-[#2A4365] dark:to-[#3A5F8A] rounded-xl shadow-2xl p-6 max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto relative" 
-       (click)="$event.stopPropagation()">
-    
-    <!-- Subtle Islamic Pattern -->
-    <div class="absolute inset-0 opacity-5 dark:opacity-[3%] bg-repeat rounded-xl pointer-events-none"
-         style="background-image: url('data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M30 0l30 30-30 30L0 30 30 0z\' fill=\'%23000\' fill-opacity=\'0.1\'/%3E%3C/svg%3E');"></div>
-    
-    <div class="relative z-10">
-      <!-- Icon -->
-      <div class="w-14 h-14 rounded-full bg-[#B7A57A] dark:bg-yellow-400 flex items-center justify-center mx-auto mb-4 shadow-md">
-        <i class="fas fa-play-circle text-white dark:text-[#1A365D] text-2xl"></i>
-      </div>
+<div *ngIf="showPlaybackOptions" class="ps-backdrop" (click)="closePlaybackOptions()">
+  <div class="ps" role="dialog" aria-modal="true" aria-labelledby="ps-title" (click)="$event.stopPropagation()">
+    <div class="ps__grab" aria-hidden="true"></div>
 
-      <!-- Header -->
-      <div class="flex items-center justify-between mb-6">
-        <h3 class="text-2xl font-bold text-center text-[#1A365D] dark:text-[#FAF3E0] flex-1">
-          Playback Options
+    <header class="ps__head">
+      <div class="ps__head-text">
+        <p class="ps__eyebrow">Listen</p>
+        <h3 id="ps-title">
+          {{ currentSurahDetails?.englishName || ('Surah ' + currentSurah) }}
+          <span class="ps__arabic" *ngIf="currentSurahDetails?.name">{{ currentSurahDetails?.name }}</span>
         </h3>
-        <button (click)="closePlaybackOptions()" 
-                class="text-gray-500 hover:text-[#1A365D] dark:text-gray-400 dark:hover:text-[#FAF3E0] transition-colors">
-          <i class="fas fa-times text-xl"></i>
-        </button>
+        <p class="ps__sub">{{ verses.length }} ayahs</p>
       </div>
-
-      <!-- Current Surah Info -->
-      <div class="mb-6 p-4 bg-white/50 dark:bg-black/20 rounded-lg border border-[#B7A57A]/30 backdrop-blur-sm">
-        <div class="text-sm text-gray-600 dark:text-gray-300 mb-1">Current Surah</div>
-        <div class="text-lg font-semibold text-[#1A365D] dark:text-[#FAF3E0]">
-          {{ currentSurahDetails?.englishName }}
-          <span class="text-[#B7A57A] dark:text-yellow-400 mr-2">{{ currentSurahDetails?.name }}</span>
-        </div>
-        <div class="text-sm text-gray-600 dark:text-gray-400">{{ verses.length }} verses</div>
-      </div>
-
-      <div class="mb-5">
-        <div class="flex items-center justify-between mb-2">
-          <div class="text-sm font-semibold text-[#1A365D] dark:text-[#FAF3E0]">How long</div>
-          <div class="text-xs font-medium text-[#B7A57A]">{{ formatHours(listenHours) }}</div>
-        </div>
-        <ng-container *ngTemplateOutlet="listenTimerPanel"></ng-container>
-      </div>
-
-      <button type="button" (click)="toggleHistoryInDialog()"
-              class="w-full mb-4 text-left px-4 py-3 rounded-lg border border-[#B7A57A]/40 bg-white/40 dark:bg-black/20 text-[#1A365D] dark:text-[#FAF3E0] font-medium">
-        <i class="fas fa-clock-rotate-left mr-2 text-[#B7A57A]"></i>
-        Listening history
-        <i class="fas float-right mt-1" [class.fa-chevron-up]="showHistoryInDialog" [class.fa-chevron-down]="!showHistoryInDialog"></i>
+      <button type="button" class="ps__close" (click)="closePlaybackOptions()" aria-label="Close">
+        <i class="fas fa-times"></i>
       </button>
-      <div *ngIf="showHistoryInDialog" class="mb-5">
-        <ng-container *ngTemplateOutlet="listenHistoryPanel"></ng-container>
-      </div>
+    </header>
 
-    <!-- Playback Options -->
-    <div class="space-y-3">
-      
-      <!-- Option 1: Play from Beginning -->
-      <button 
-        (click)="playFromBeginning()"
-        class="w-full text-left p-4 rounded-lg border-2 border-[#B7A57A]/30 bg-white/50 dark:bg-black/20 hover:border-[#B7A57A] hover:bg-white/80 dark:hover:bg-black/40 transition-all backdrop-blur-sm">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-full bg-[#B7A57A] dark:bg-yellow-400 text-white dark:text-[#1A365D] flex items-center justify-center flex-shrink-0 shadow-md">
-            <i class="fas fa-step-backward"></i>
-          </div>
-          <div class="flex-1">
-            <div class="font-semibold text-[#1A365D] dark:text-[#FAF3E0]">Play from Beginning</div>
-            <div class="text-sm text-gray-600 dark:text-gray-400">Start from verse 1 with auto-scroll</div>
-          </div>
+    <div class="ps__scroll">
+      <section class="ps__section" *ngIf="listeningHistory.length">
+        <div class="ps__label-row">
+          <h4>Play again</h4>
+          <button type="button" class="ps__link" *ngIf="listeningHistory.length > 3" (click)="toggleHistoryInDialog()">
+            {{ showHistoryInDialog ? 'Show less' : 'See all ' + listeningHistory.length }}
+          </button>
         </div>
-      </button>
+        <ng-container *ngTemplateOutlet="listenHistoryPanel; context: { $implicit: showHistoryInDialog ? listeningHistory : listeningHistory.slice(0, 3), showClear: showHistoryInDialog }"></ng-container>
+      </section>
 
-      <!-- Option 2: Play from Current Verse -->
-      <button 
-        (click)="playFromCurrent()"
-        class="w-full text-left p-4 rounded-lg border-2 border-[#B7A57A]/30 bg-white/50 dark:bg-black/20 hover:border-[#B7A57A] hover:bg-white/80 dark:hover:bg-black/40 transition-all backdrop-blur-sm">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-full bg-[#B7A57A] dark:bg-yellow-400 text-white dark:text-[#1A365D] flex items-center justify-center flex-shrink-0 shadow-md">
-            <i class="fas fa-play"></i>
-          </div>
-          <div class="flex-1">
-            <div class="font-semibold text-[#1A365D] dark:text-[#FAF3E0]">Play from Current Verse</div>
-            <div class="text-sm text-gray-600 dark:text-gray-400">
-              <span *ngIf="lastClickedVerse">From verse {{ lastClickedVerse }}</span>
-              <span *ngIf="!lastClickedVerse">From first visible verse</span>
-            </div>
-          </div>
+      <section class="ps__section">
+        <h4><span class="ps__step">1</span> Reciter</h4>
+        <div class="ps__select-wrap">
+          <i class="fas fa-microphone-lines" aria-hidden="true"></i>
+          <select class="ps__select" name="psReciter" aria-label="Reciter"
+                  [ngModel]="selectedReciter.id" (ngModelChange)="chooseReciter($event)">
+            <option *ngFor="let reciter of reciters" [ngValue]="reciter.id">
+              {{ reciter.name }}{{ reciter.style ? ' · ' + reciter.style : '' }}
+            </option>
+          </select>
         </div>
-      </button>
+      </section>
 
-      <!-- Option 3: Custom Range -->
-      <div class="p-4 rounded-lg border-2 border-[#B7A57A]/30 bg-white/50 dark:bg-black/20 backdrop-blur-sm">
-        <div class="flex items-center gap-3 mb-3">
-          <div class="w-10 h-10 rounded-full bg-[#B7A57A] dark:bg-yellow-400 text-white dark:text-[#1A365D] flex items-center justify-center flex-shrink-0 shadow-md">
-            <i class="fas fa-sliders-h"></i>
-          </div>
-          <div class="flex-1">
-            <div class="font-semibold text-[#1A365D] dark:text-[#FAF3E0]">Custom Range</div>
-            <div class="text-sm text-gray-600 dark:text-gray-400">Choose specific verses</div>
-          </div>
+      <section class="ps__section">
+        <h4><span class="ps__step">2</span> What to play</h4>
+        <div class="ps-seg" role="radiogroup" aria-label="What to play">
+          <button type="button" role="radio" [attr.aria-checked]="playScope === 'surah'" [class.is-on]="playScope === 'surah'" (click)="playScope = 'surah'">
+            <i class="fas fa-book-quran"></i><span>Whole surah</span>
+          </button>
+          <button type="button" role="radio" [attr.aria-checked]="playScope === 'range'" [class.is-on]="playScope === 'range'" (click)="playScope = 'range'">
+            <i class="fas fa-list-ol"></i><span>Some ayahs</span>
+          </button>
+          <button type="button" role="radio" [attr.aria-checked]="playScope === 'verse'" [class.is-on]="playScope === 'verse'" (click)="playScope = 'verse'">
+            <i class="fas fa-circle-dot"></i><span>One ayah</span>
+          </button>
         </div>
-        
-        <!-- Range Selectors -->
-        <div class="flex items-center gap-3 mb-3">
-          <div class="flex-1">
-            <label class="text-xs text-[#1A365D] dark:text-gray-300 block mb-1 font-medium">From Verse</label>
-            <select 
-              [(ngModel)]="customRangeStart" 
-              name="customRangeStart"
-              class="w-full rounded-md border-[#B7A57A]/30 dark:border-gray-600 bg-white dark:bg-[#1A365D] text-[#1A365D] dark:text-[#FAF3E0] text-sm py-2 px-3 focus:border-[#B7A57A] focus:ring-[#B7A57A]">
-              <option *ngFor="let v of verses" [value]="v.number">{{ v.number }}</option>
+
+        <label class="ps-switch" *ngIf="playScope === 'surah'">
+          <input type="checkbox" name="psFollow" [(ngModel)]="followAlong">
+          <span class="ps-switch__track" aria-hidden="true"><span></span></span>
+          <span class="ps-switch__text">
+            Follow along ayah by ayah
+            <small>{{ followAlong ? 'Each ayah is highlighted as it plays. Keep the screen on.' : 'One continuous recording — best when the screen is off.' }}</small>
+          </span>
+        </label>
+
+        <div class="ps-range" *ngIf="playScope === 'range'">
+          <label>
+            <span>From ayah</span>
+            <select class="ps__select" name="psFrom" [(ngModel)]="customRangeStart">
+              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
             </select>
-          </div>
-          <div class="text-[#B7A57A] dark:text-yellow-400 pt-5 text-xl">→</div>
-          <div class="flex-1">
-            <label class="text-xs text-[#1A365D] dark:text-gray-300 block mb-1 font-medium">To Verse</label>
-            <select 
-              [(ngModel)]="customRangeEnd" 
-              name="customRangeEnd"
-              class="w-full rounded-md border-[#B7A57A]/30 dark:border-gray-600 bg-white dark:bg-[#1A365D] text-[#1A365D] dark:text-[#FAF3E0] text-sm py-2 px-3 focus:border-[#B7A57A] focus:ring-[#B7A57A]">
-              <option *ngFor="let v of verses" [value]="v.number" [disabled]="v.number < customRangeStart">
-                {{ v.number }}
-              </option>
+          </label>
+          <i class="fas fa-arrow-right" aria-hidden="true"></i>
+          <label>
+            <span>To ayah</span>
+            <select class="ps__select" name="psTo" [(ngModel)]="customRangeEnd">
+              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
             </select>
-          </div>
+          </label>
         </div>
-        
-        <button 
-          (click)="playCustomRange()"
-          class="w-full bg-[#B7A57A] dark:bg-yellow-400 text-white dark:text-[#1A365D] py-2 rounded-md hover:bg-[#9b8a65] dark:hover:bg-yellow-300 transition-colors font-medium shadow-md">
-          <i class="fas fa-play mr-2"></i>
-          Play Range
-        </button>
-      </div>
 
-      <!-- Option 4: Play Full Surah (Background) -->
-      <button 
-        (click)="playFullSurahBackground()"
-        class="w-full text-left p-4 rounded-lg border-2 border-[#B7A57A]/30 bg-white/50 dark:bg-black/20 hover:border-[#B7A57A] hover:bg-white/80 dark:hover:bg-black/40 transition-all backdrop-blur-sm">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-full bg-[#B7A57A] dark:bg-yellow-400 text-white dark:text-[#1A365D] flex items-center justify-center flex-shrink-0 shadow-md">
-            <i class="fas fa-music"></i>
-          </div>
-          <div class="flex-1">
-            <div class="font-semibold text-[#1A365D] dark:text-[#FAF3E0]">Play Full Surah (Background)</div>
-            <div class="text-sm text-gray-600 dark:text-gray-400">Continuous audio without verse tracking</div>
-          </div>
+        <div class="ps-range" *ngIf="playScope === 'verse'">
+          <label>
+            <span>Ayah</span>
+            <select class="ps__select" name="psVerse" [(ngModel)]="singleVerse">
+              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
+            </select>
+          </label>
         </div>
-      </button>
+      </section>
 
+      <section class="ps__section">
+        <h4><span class="ps__step">3</span> How long</h4>
+        <ng-container *ngTemplateOutlet="listenModePanel"></ng-container>
+      </section>
     </div>
-  </div>
+
+    <footer class="ps__foot">
+      <button type="button" class="ps__play" (click)="startFromDialog()">
+        <i class="fas fa-play" aria-hidden="true"></i>
+        <span class="ps__play-text">
+          <strong>Play</strong>
+          <small>{{ dialogSummary }}</small>
+        </span>
+      </button>
+    </footer>
   </div>
 </div>
 
@@ -875,17 +828,18 @@
            aria-label="Quran audio player">
     <div class="qp__sheet" *ngIf="playerSheet === 'timer'">
       <div class="qp__sheet-head">
-        <h3>Play for</h3>
-        <button type="button" (click)="playerSheet = 'none'" aria-label="Close timer"><i class="fas fa-times"></i></button>
+        <h3>How long</h3>
+        <button type="button" (click)="playerSheet = 'none'" aria-label="Close"><i class="fas fa-times"></i></button>
       </div>
-      <ng-container *ngTemplateOutlet="listenTimerPanel"></ng-container>
+      <ng-container *ngTemplateOutlet="listenModePanel"></ng-container>
+      <button type="button" class="ps-apply" (click)="applyModeToCurrentSession()">Apply to this recitation</button>
     </div>
     <div class="qp__sheet" *ngIf="playerSheet === 'history'">
       <div class="qp__sheet-head">
         <h3>Listening history</h3>
         <button type="button" (click)="playerSheet = 'none'" aria-label="Close history"><i class="fas fa-times"></i></button>
       </div>
-      <ng-container *ngTemplateOutlet="listenHistoryPanel"></ng-container>
+      <ng-container *ngTemplateOutlet="listenHistoryPanel; context: { $implicit: listeningHistory, showClear: true }"></ng-container>
     </div>
 
     <div class="qp__body">
@@ -899,6 +853,7 @@
             <span *ngIf="playerArabicName">{{ playerArabicName }}</span>
             <span class="qp__chip" *ngIf="listenRemainingLabel" [class.qp__chip--finish]="listenRemainingLabel.startsWith('Finishing')">{{ listenRemainingLabel }}</span>
             <span class="qp__chip" *ngIf="!listenRemainingLabel && listenHours">{{ formatHours(listenHours) }}</span>
+            <span class="qp__chip" *ngIf="repeatTarget">Play {{ repeatProgressLabel }}</span>
           </div>
           <h2>{{ playerTitle }}</h2>
           <p>{{ playerSubtitle }}</p>
@@ -935,9 +890,9 @@
           <i class="fas fa-repeat"></i>
           <small>{{ playerRepeatOn ? 'Loop on' : 'Loop' }}</small>
         </button>
-        <button type="button" class="qp__btn" [class.qp__btn--on]="playerSheet === 'timer' || listenHours != null" (click)="openPlayerSheet('timer')" aria-label="Set how long to play">
+        <button type="button" class="qp__btn" [class.qp__btn--on]="playerSheet === 'timer' || listenHours != null || !!repeatTarget" (click)="openPlayerSheet('timer')" aria-label="Set how long to play">
           <i class="fas fa-hourglass-half"></i>
-          <small>Timer</small>
+          <small>How long</small>
         </button>
         <button type="button" class="qp__btn" [class.qp__btn--on]="playerSheet === 'history'" (click)="openPlayerSheet('history')" aria-label="Listening history">
           <i class="fas fa-clock-rotate-left"></i>
@@ -947,42 +902,90 @@
     </div>
   </section>
 
-  <ng-template #listenTimerPanel>
-    <div class="qp-timer">
-      <div class="qp-timer__presets">
-        <button type="button" *ngFor="let preset of [1, 2, 4, 8]" (click)="setListenHours(preset)" [class.is-on]="listenHours === preset">{{ preset }}h</button>
-        <button type="button" (click)="setListenHours(null)" [class.is-on]="listenHours == null">No limit</button>
-      </div>
-      <div class="qp-timer__custom">
-        <label>
-          Hours
-          <input type="number" min="0.25" max="24" step="0.25" name="listenHoursDraft" [(ngModel)]="listenHoursDraft" inputmode="decimal">
-        </label>
-        <button type="button" (click)="applyCustomHours()">Set</button>
-      </div>
-      <p>It repeats for that long. When the time is up, the verse already playing finishes — or the rest of the surah, if you started the whole surah — and then it stops. A notification or alarm will not stop it.</p>
+  <ng-template #listenModePanel>
+    <div class="ps-modes" role="radiogroup" aria-label="How long to play">
+      <button type="button" role="radio" [attr.aria-checked]="listenMode === 'once'" [class.is-on]="listenMode === 'once'" (click)="listenMode = 'once'">
+        <i class="fas fa-play"></i><span>Once</span>
+      </button>
+      <button type="button" role="radio" [attr.aria-checked]="listenMode === 'count'" [class.is-on]="listenMode === 'count'" (click)="listenMode = 'count'">
+        <i class="fas fa-repeat"></i><span>Times</span>
+      </button>
+      <button type="button" role="radio" [attr.aria-checked]="listenMode === 'hours'" [class.is-on]="listenMode === 'hours'" (click)="listenMode = 'hours'">
+        <i class="fas fa-hourglass-half"></i><span>Hours</span>
+      </button>
+      <button type="button" role="radio" [attr.aria-checked]="listenMode === 'nonstop'" [class.is-on]="listenMode === 'nonstop'" (click)="listenMode = 'nonstop'">
+        <i class="fas fa-infinity"></i><span>Nonstop</span>
+      </button>
     </div>
+
+    <div class="ps-card" *ngIf="listenMode === 'count'">
+      <div class="ps-stepper">
+        <button type="button" (click)="stepRepeatCount(-1)" [disabled]="repeatCountDraft <= 1" aria-label="One time fewer"><i class="fas fa-minus"></i></button>
+        <output aria-live="polite">
+          <strong>{{ repeatCountDraft }}</strong>
+          <span>{{ repeatCountDraft === 1 ? 'time' : 'times' }}</span>
+        </output>
+        <button type="button" (click)="stepRepeatCount(1)" [disabled]="repeatCountDraft >= 999" aria-label="One time more"><i class="fas fa-plus"></i></button>
+      </div>
+      <div class="ps-chips">
+        <button type="button" *ngFor="let n of countPresets" [class.is-on]="repeatCountDraft === n" (click)="repeatCountDraft = n">{{ n }}×</button>
+      </div>
+      <p class="ps-hint">Plays your selection {{ repeatCountDraft }} {{ repeatCountDraft === 1 ? 'time' : 'times' }} in a row, then stops.</p>
+    </div>
+
+    <div class="ps-card" *ngIf="listenMode === 'hours'">
+      <div class="ps-stepper">
+        <button type="button" (click)="stepListenHours(-0.25)" [disabled]="listenHoursDraft <= 0.25" aria-label="15 minutes less"><i class="fas fa-minus"></i></button>
+        <output aria-live="polite">
+          <strong>{{ hoursLabel(listenHoursDraft) }}</strong>
+          <span>15-minute steps</span>
+        </output>
+        <button type="button" (click)="stepListenHours(0.25)" [disabled]="listenHoursDraft >= 24" aria-label="15 minutes more"><i class="fas fa-plus"></i></button>
+      </div>
+      <div class="ps-chips">
+        <button type="button" *ngFor="let h of hourPresets" [class.is-on]="listenHoursDraft === h" (click)="listenHoursDraft = h">{{ h < 1 ? (h * 60) + 'm' : h + 'h' }}</button>
+      </div>
+      <p class="ps-hint">Repeats for that long. When time is up, the ayah playing finishes (or the whole surah, if you chose the whole surah), then it stops.</p>
+    </div>
+
+    <p class="ps-hint ps-hint--solo" *ngIf="listenMode === 'once'">Plays through one time.</p>
+    <p class="ps-hint ps-hint--solo" *ngIf="listenMode === 'nonstop'">Repeats until you press stop. Notifications and alarms won't stop it.</p>
   </ng-template>
 
-  <ng-template #listenHistoryPanel>
-    <div class="qp-history" *ngIf="listeningHistory.length; else emptyListeningHistory">
-      <div class="qp-history__item" *ngFor="let session of listeningHistory" (click)="replayListeningSession(session)">
-        <button type="button" class="qp-history__play" (click)="replayListeningSession(session); $event.stopPropagation()" [attr.aria-label]="'Play ' + sessionTitle(session)">
-          <i class="fas fa-play"></i>
-        </button>
-        <span class="qp-history__main">
-          <strong>{{ sessionTitle(session) }}</strong>
-          <em *ngIf="session.surahArabic">{{ session.surahArabic }}</em>
-          <small>{{ sessionMeta(session) }} · {{ playedAgo(session.playedAt) }}</small>
-        </span>
-        <button type="button" class="qp-history__remove" (click)="removeListeningSession(session.id, $event)" aria-label="Remove from history">
-          <i class="fas fa-trash"></i>
-        </button>
+  <ng-template #listenHistoryPanel let-items let-showClear="showClear">
+    <div class="lh" *ngIf="items.length; else emptyListeningHistory">
+      <div class="lh__item" *ngFor="let seq of items" [class.is-open]="expandedSequenceId === seq.id">
+        <div class="lh__row">
+          <button type="button" class="lh__play" (click)="replayListeningSession(seq)" [attr.aria-label]="'Play again: ' + listeningHistoryService.title(seq)">
+            <i class="fas fa-play"></i>
+          </button>
+          <button type="button" class="lh__main" (click)="toggleSequenceDetails(seq.id)" [attr.aria-expanded]="expandedSequenceId === seq.id">
+            <strong>{{ listeningHistoryService.title(seq) }}</strong>
+            <small>{{ seq.reciterName || 'Reciter' }} · {{ listeningHistoryService.modeLabel(seq) }}</small>
+            <small class="lh__stats">
+              <span>{{ seq.plays.length }}× played</span>
+              <span>{{ formatDuration(listeningHistoryService.totalListenedMs(seq)) }} total</span>
+              <span>{{ playedAgo(listeningHistoryService.lastPlayedAt(seq)) }}</span>
+            </small>
+          </button>
+          <i class="fas fa-chevron-down lh__caret" aria-hidden="true"></i>
+        </div>
+        <div class="lh__details" *ngIf="expandedSequenceId === seq.id">
+          <ol class="lh__plays">
+            <li *ngFor="let play of seq.plays">
+              <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
+              <span>{{ formatDuration(play.listenedMs) }}</span>
+            </li>
+          </ol>
+          <button type="button" class="lh__remove" (click)="removeListeningSession(seq.id, $event)">
+            <i class="fas fa-trash"></i> Remove from history
+          </button>
+        </div>
       </div>
-      <button type="button" class="qp-history__clear" (click)="clearListeningHistory()">Clear history</button>
+      <button type="button" class="qp-history__clear" *ngIf="showClear" (click)="clearListeningHistory()">Clear history</button>
     </div>
     <ng-template #emptyListeningHistory>
-      <p class="qp-history__empty">When you play a verse or surah on repeat, or set a listening time, it is saved here. Tap an entry to play that same passage for the same amount of time.</p>
+      <p class="qp-history__empty">Everything you play is saved here with the reciter, ayahs, how many times you played it and for how long. Tap play on an entry to hear it again with the same settings.</p>
     </ng-template>
   </ng-template>
 

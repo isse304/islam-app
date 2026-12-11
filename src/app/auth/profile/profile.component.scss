@@ -342,6 +342,105 @@ $text-muted: #6B7280;
   margin-top: 20px;
 }
 
+/* ── LISTENING HISTORY ── */
+
+.listen-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 24px;
+
+  > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 14px 12px;
+    border-radius: 12px;
+    background: rgba($gold, 0.08);
+    border: 1px solid rgba($gold, 0.18);
+    text-align: center;
+  }
+
+  strong {
+    font-size: 1.05rem;
+    color: $navy;
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    font-size: 0.72rem;
+    color: $text-muted;
+  }
+}
+
+.listen-item {
+  &:not(:last-child) { margin-bottom: 8px; }
+
+  .prof-list-item { margin-bottom: 0; }
+}
+
+.listen-arabic {
+  margin-left: 6px;
+  font-weight: 400;
+  color: $gold;
+}
+
+.listen-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: $navy;
+
+  > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  mat-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
+
+.listen-plays {
+  margin: 6px 4px 0;
+  padding: 8px 12px 4px;
+  border-left: 2px solid rgba($gold, 0.4);
+
+  button { margin-top: 4px; }
+}
+
+.listen-plays__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 0.8rem;
+  color: $text;
+  border-bottom: 1px dashed rgba($gold, 0.25);
+
+  span:last-child {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  &--head {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: $text-muted;
+
+    span:last-child { font-weight: 700; }
+  }
+}
+
 /* ── BUTTONS ── */
 
 .btn-primary {
@@ -469,6 +568,26 @@ $text-muted: #6B7280;
   }
 
   .plan-expiry { color: #FB923C !important; }
+
+  .listen-summary {
+    > div {
+      background: rgba($gold, 0.08);
+      border-color: rgba($gold, 0.15);
+    }
+
+    strong { color: #E8E0D2; }
+    span { color: rgba(white, 0.5); }
+  }
+
+  .listen-arabic { color: $gold-light; }
+  .listen-stats { color: #E8E0D2; }
+
+  .listen-plays__row {
+    color: rgba(white, 0.75);
+    border-color: rgba($gold, 0.15);
+
+    &--head { color: rgba(white, 0.45); }
+  }
 }
 
 /* ═══════════════ RESPONSIVE ═══════════════ */

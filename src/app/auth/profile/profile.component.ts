@@ -38,6 +38,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { HttpClient } from '@angular/common/http';
 import { ThemeService, Theme } from '../../services/theme.service';
+import { ListeningHistoryService, ListeningSequence } from '../../services/listening-history.service';
 
 // Keep local Translation interface
 interface Translation {
@@ -102,6 +103,11 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readingHistory: ReadingHistory[] = [];
   translationHistory: ReadingHistory[] = [];
   mushafHistory: ReadingHistory[] = [];
+  listeningSequences: ListeningSequence[] = [];
+  listeningTotalMs = 0;
+  listeningPlayCount = 0;
+  expandedListeningId: string | null = null;
+  readonly formatDuration = ListeningHistoryService.formatDuration;
   
   // Cache flags to prevent redundant API calls
   private preferencesLoaded = false;
@@ -136,7 +142,8 @@ export class ProfileComponent implements OnInit, OnDestroy {
     private subscriptionService: SubscriptionService,
     private cdr: ChangeDetectorRef,
     private http: HttpClient,
-    public themeService: ThemeService
+    public themeService: ThemeService,
+    public listening: ListeningHistoryService
   ) {
     this.initializeForms(null, null, 24);
 
@@ -276,6 +283,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.isLoading = true;
     this.error = null; // Reset error on init
+    this.refreshListeningHistory();
 
     this.userSub = this.authService.user$.pipe(
       take(1), // Take the first emitted value (could be null initially)
@@ -963,8 +971,53 @@ export class ProfileComponent implements OnInit, OnDestroy {
 
   // Add method to handle tab changes
   onTabChanged(event: MatTabChangeEvent): void {
-    // console.log(`[Profile] Tab changed to index: ${event.index}`);
-    // Trigger change detection when tabs are switched, potentially helping with OnPush issues
+    this.refreshListeningHistory();
     this.cdr.markForCheck();
+  }
+
+  refreshListeningHistory(): void {
+    this.listeningSequences = this.listening.list();
+    this.listeningTotalMs = this.listeningSequences.reduce((sum, seq) => sum + this.listening.totalListenedMs(seq), 0);
+    this.listeningPlayCount = this.listeningSequences.reduce((sum, seq) => sum + seq.plays.length, 0);
+  }
+
+  toggleListeningDetails(id: string): void {
+    this.expandedListeningId = this.expandedListeningId === id ? null : id;
+  }
+
+  playListeningAgain(sequence: ListeningSequence): void {
+    this.router.navigate(['/quran'], {
+      queryParams: {
+        mode: 'translation',
+        surah: sequence.surah,
+        verse: sequence.startVerse || 1,
+        reciter: sequence.reciterId,
+        listen: sequence.id,
+      },
+    });
+  }
+
+  removeListening(sequence: ListeningSequence): void {
+    this.listening.remove(sequence.id);
+    this.refreshListeningHistory();
+    this.cdr.markForCheck();
+  }
+
+  clearListeningHistory(): void {
+    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
+      width: '400px',
+      data: {
+        title: 'Clear listening history?',
+        message: 'This removes every saved recitation, play count and listening time from this device.',
+        confirmButtonText: 'Clear',
+        confirmButtonColor: 'warn'
+      }
+    });
+    dialogRef.afterClosed().subscribe(result => {
+      if (result !== true) return;
+      this.listening.clear();
+      this.refreshListeningHistory();
+      this.cdr.markForCheck();
+    });
   }
 } 
