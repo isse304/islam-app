@@ -237,7 +237,10 @@
                       <span>Listened</span>
                     </div>
                     <div class="listen-plays__row" *ngFor="let play of seq.plays">
-                      <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
+                      <div>
+                        <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
+                        <span class="listen-play-status" *ngIf="listening.playStatus(play) as status">{{ status }}</span>
+                      </div>
                       <span>{{ formatDuration(play.listenedMs) }}</span>
                     </div>
                     <button mat-button color="warn" (click)="removeListening(seq)">

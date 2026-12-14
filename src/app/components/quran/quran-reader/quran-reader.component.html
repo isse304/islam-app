@@ -239,6 +239,17 @@
   </div>
 </div>
 
+<!-- Resume Banner -->
+<div *ngIf="pendingResume" class="resume-banner" role="alert">
+  <div class="resume-banner__icon"><i class="fas fa-play-circle"></i></div>
+  <div class="resume-banner__text">
+    <strong>Continue where you left off?</strong>
+    <span>{{ pendingResume.sequence.surahEnglish }} · {{ pendingResume.verse ? 'ayah ' + pendingResume.verse : 'whole surah' }}</span>
+  </div>
+  <button type="button" class="resume-banner__go" (click)="applyResume()">Continue</button>
+  <button type="button" class="resume-banner__dismiss" (click)="dismissResume()" aria-label="Dismiss"><i class="fas fa-times"></i></button>
+</div>
+
 <!-- Playback Options Dialog -->
 <div *ngIf="showPlaybackOptions" class="ps-backdrop" (click)="closePlaybackOptions()">
   <div class="ps" role="dialog" aria-modal="true" aria-labelledby="ps-title" (click)="$event.stopPropagation()">
@@ -930,6 +941,13 @@
       <div class="ps-chips">
         <button type="button" *ngFor="let n of countPresets" [class.is-on]="repeatCountDraft === n" (click)="repeatCountDraft = n">{{ n }}×</button>
       </div>
+      <div class="ps-manual">
+        <label>
+          <span>Or type a number:</span>
+          <input type="number" inputmode="numeric" min="1" max="999" step="1" name="repeatCountManual"
+                 [ngModel]="repeatCountDraft" (ngModelChange)="repeatCountDraft = clampRepeatCount($event)">
+        </label>
+      </div>
       <p class="ps-hint">Plays your selection {{ repeatCountDraft }} {{ repeatCountDraft === 1 ? 'time' : 'times' }} in a row, then stops.</p>
     </div>
 
@@ -973,8 +991,11 @@
         <div class="lh__details" *ngIf="expandedSequenceId === seq.id">
           <ol class="lh__plays">
             <li *ngFor="let play of seq.plays">
-              <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
-              <span>{{ formatDuration(play.listenedMs) }}</span>
+              <div class="lh__play-line">
+                <span>{{ play.startedAt | date:'EEE, MMM d, y · h:mm a' }}</span>
+                <span>{{ formatDuration(play.listenedMs) }}</span>
+              </div>
+              <div class="lh__play-status" *ngIf="listeningHistoryService.playStatus(play) as status">{{ status }}</div>
             </li>
           </ol>
           <button type="button" class="lh__remove" (click)="removeListeningSession(seq.id, $event)">

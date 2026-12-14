@@ -1,6 +1,6 @@
 import { Injectable, Injector } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, map, forkJoin, catchError, of, firstValueFrom, from, mergeMap, retry, throwError, BehaviorSubject, filter, take, tap } from 'rxjs';
+import { Observable, map, forkJoin, catchError, of, firstValueFrom, from, mergeMap, retry, throwError, BehaviorSubject, filter, take, tap, shareReplay, finalize } from 'rxjs';
 import { OpenAI } from 'openai';
 import { environment } from '../../environments/environment';
 import { ApiService } from './api.service';
@@ -223,6 +223,20 @@ export interface TafsirChatResponse {
 
 export interface SurahData {
   numberOfAyahs: number;
+}
+
+export interface ChapterAudioTiming {
+  verse_number: number;
+  /** Seconds from the start of the surah recording. */
+  timestamp_from: number;
+  /** Seconds from the start of the surah recording. */
+  timestamp_to: number;
+}
+
+export interface ChapterAudio {
+  /** Whole-surah audio file from the CDN. */
+  audioUrl: string;
+  timings: ChapterAudioTiming[];
 }
 
 @Injectable({
@@ -778,24 +792,82 @@ export class QuranService {
     );
   }
 
-  getVerseTimings(surahNumber: number): Observable<Array<{
-    verse_number: number;
-    timestamp_from: number;
-    timestamp_to: number;
-  }>> {
-    return this.http.get<any>(
-      `${this.quranComUrl}/verses/by_chapter/${surahNumber}?audio=1`
+  /** Quran.com recitation ids for the reciters offered in the reader. */
+  private readonly chapterRecitationIds: { [reciterId: number]: number } = { 1: 7, 2: 2, 3: 10 };
+  private readonly chapterAudioMemo = new Map<string, ChapterAudio>();
+  private readonly chapterAudioRequests = new Map<string, Observable<ChapterAudio | null>>();
+
+  /** Whole-surah recording with ayah timings, if it has already been fetched. */
+  peekChapterAudio(surahNumber: number, reciterId: number): ChapterAudio | null {
+    const key = `${reciterId}_${surahNumber}`;
+    const memo = this.chapterAudioMemo.get(key);
+    if (memo) return memo;
+    try {
+      const raw = localStorage.getItem(`chapter_audio_v1_${key}`);
+      if (!raw) return null;
+      const stored = JSON.parse(raw) as { u: string; t: [number, number, number][] };
+      if (!stored?.u || !Array.isArray(stored.t) || !stored.t.length) return null;
+      const audio: ChapterAudio = {
+        audioUrl: stored.u,
+        timings: stored.t.map(([verse, from, to]) => ({ verse_number: verse, timestamp_from: from, timestamp_to: to })),
+      };
+      this.chapterAudioMemo.set(key, audio);
+      return audio;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whole-surah recording together with the second each ayah starts and ends at.
+   * The timings belong to this exact file, so they are only valid for the returned audioUrl.
+   * Emits null when the reciter has no timed recording or the request fails.
+   */
+  getChapterAudio(surahNumber: number, reciterId: number): Observable<ChapterAudio | null> {
+    const cached = this.peekChapterAudio(surahNumber, reciterId);
+    if (cached) return of(cached);
+    const recitationId = this.chapterRecitationIds[reciterId];
+    if (!recitationId || surahNumber < 1 || surahNumber > 114) return of(null);
+
+    const key = `${reciterId}_${surahNumber}`;
+    const pending = this.chapterAudioRequests.get(key);
+    if (pending) return pending;
+
+    const request = this.http.get<any>(
+      `${this.quranComApiUrl}/chapter_recitations/${recitationId}/${surahNumber}?segments=true`
     ).pipe(
-      map(response => response.verses.map((verse: any) => ({
-        verse_number: verse.verse_number,
-        timestamp_from: verse.audio?.segments?.[0]?.[0] || 0,
-        timestamp_to: verse.audio?.segments?.[0]?.[1] || 0
-      }))),
+      map(response => {
+        const file = response?.audio_file;
+        const timings = (file?.timestamps || [])
+          .map((item: any) => ({
+            verse_number: Number(String(item.verse_key || '').split(':')[1]),
+            timestamp_from: Number(item.timestamp_from) / 1000,
+            timestamp_to: Number(item.timestamp_to) / 1000,
+          }))
+          .filter((item: ChapterAudioTiming) =>
+            item.verse_number > 0 && Number.isFinite(item.timestamp_from) && item.timestamp_to > item.timestamp_from);
+        if (!file?.audio_url || !timings.length) return null;
+        const audio: ChapterAudio = { audioUrl: file.audio_url, timings };
+        this.chapterAudioMemo.set(key, audio);
+        try {
+          localStorage.setItem(`chapter_audio_v1_${key}`, JSON.stringify({
+            u: audio.audioUrl,
+            t: timings.map((item: ChapterAudioTiming) => [item.verse_number, item.timestamp_from, item.timestamp_to]),
+          }));
+        } catch {
+          /* storage full: the timings stay in memory for this visit */
+        }
+        return audio;
+      }),
       catchError(error => {
-        console.error('Error fetching verse timings:', error);
-        return of([]);
-      })
+        console.warn('Could not load ayah timings for the surah recording:', error);
+        return of(null);
+      }),
+      finalize(() => this.chapterAudioRequests.delete(key)),
+      shareReplay(1)
     );
+    this.chapterAudioRequests.set(key, request);
+    return request;
   }
 
   getMushafPages(): Observable<MushafPage[]> {

@@ -38,7 +38,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { HttpClient } from '@angular/common/http';
 import { ThemeService, Theme } from '../../services/theme.service';
-import { ListeningHistoryService, ListeningSequence } from '../../services/listening-history.service';
+import { ListeningHistoryService, ListeningSequence, formatDuration } from '../../services/listening-history.service';
 
 // Keep local Translation interface
 interface Translation {
@@ -107,7 +107,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   listeningTotalMs = 0;
   listeningPlayCount = 0;
   expandedListeningId: string | null = null;
-  readonly formatDuration = ListeningHistoryService.formatDuration;
+  readonly formatDuration = formatDuration;
   
   // Cache flags to prevent redundant API calls
   private preferencesLoaded = false;
