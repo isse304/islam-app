@@ -141,7 +141,7 @@ export class ListeningHistoryService {
   }
 
   /** Reopens an earlier play so that resumed listening adds to it instead of starting a new entry. */
-  continuePlay(point: ListeningResumePoint): ActiveListeningPlay | null {
+  continuePlay(point: Pick<ListeningResumePoint, 'sequenceId' | 'playStartedAt'>): ActiveListeningPlay | null {
     const all = this.read();
     const sequence = all.find((item) => item.id === point.sequenceId);
     const play = sequence?.plays.find((item) => item.startedAt === point.playStartedAt);

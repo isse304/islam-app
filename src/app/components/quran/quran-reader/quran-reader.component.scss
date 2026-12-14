@@ -2149,6 +2149,140 @@ select option {
       color: #fff;
     }
   }
+
+  // The ring lives on a pseudo-element because the dark theme forces box-shadow: none on .fab-btn.
+  &--resume {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      animation: fab-pulse 1.6s ease-out infinite;
+    }
+  }
+}
+
+@keyframes fab-pulse {
+  0%   { box-shadow: 0 0 0 0   rgba($primary-color, 0.55); }
+  50%  { box-shadow: 0 0 0 10px rgba($primary-color, 0); }
+  100% { box-shadow: 0 0 0 0   rgba($primary-color, 0); }
+}
+
+.fab-play-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.fab-resume-label {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 8px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #1a2744;
+  background: linear-gradient(160deg, #f3e6c4, #b7a57a);
+  box-shadow: 0 4px 14px rgba(183, 165, 122, 0.4);
+  cursor: pointer;
+  animation: fab-label-bounce 2s ease-in-out infinite;
+  touch-action: manipulation;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: #b7a57a;
+  }
+}
+
+// Desktop resume prompt, shown while the expanded controls hide the play bubble
+.resume-pill {
+  position: fixed;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 6px 6px 6px 8px;
+  color: #1A365D;
+  background: rgba(255, 253, 248, 0.97);
+  border: 1px solid rgba(183, 165, 122, 0.5);
+  border-radius: 20px;
+  box-shadow: 0 12px 32px rgba(26, 54, 93, 0.18);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  animation: qp-rise 0.25s ease;
+}
+
+.resume-pill__go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.resume-pill__icon {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #1a2744;
+  background: linear-gradient(160deg, #f3e6c4, #b7a57a);
+  animation: fab-pulse 1.6s ease-out infinite;
+}
+
+.resume-pill__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+
+  strong { font-size: 0.9rem; }
+
+  small {
+    font-size: 0.74rem;
+    color: #4a5568;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.resume-pill__close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #4a5568;
+  cursor: pointer;
+
+  &:hover { background: rgba(26, 54, 93, 0.06); }
 }
 
 // ==========================================
@@ -2697,6 +2831,109 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
   cursor: pointer;
 }
 
+.lh__last-verse {
+  color: #8c7344 !important;
+  font-weight: 600 !important;
+}
+
+// Resume card inside the play dialog
+.ps__resume {
+  padding-bottom: 14px !important;
+}
+
+.ps__resume-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(183, 165, 122, 0.12);
+  border: 1px solid rgba(183, 165, 122, 0.4);
+}
+
+.ps__resume-icon {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 1rem;
+  color: #1a2744;
+  background: linear-gradient(160deg, #f3e6c4, #b7a57a);
+  animation: fab-pulse 1.6s ease-out infinite;
+}
+
+.ps__resume-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  small {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #8c7344;
+  }
+
+  strong {
+    font-size: 0.95rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  span {
+    font-size: 0.75rem;
+    color: #4a5568;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.ps__resume-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ps__resume-btn {
+  flex: 1;
+  min-height: 46px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(183, 165, 122, 0.5);
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  &:active { transform: scale(0.97); }
+
+  &--go {
+    color: #1a2744;
+    background: linear-gradient(160deg, #f3e6c4, #b7a57a);
+    border-color: #b7a57a;
+    box-shadow: 0 6px 14px rgba(183, 165, 122, 0.3);
+  }
+
+  &--dismiss {
+    color: #4a5568;
+  }
+}
+
 // Play sheet — centered card on desktop, bottom sheet on phones
 .ps-backdrop {
   position: fixed;
@@ -2713,17 +2950,17 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
 .ps {
   position: relative;
   width: 100%;
-  max-width: 480px;
-  max-height: min(88dvh, 780px);
+  max-width: 520px;
+  max-height: min(90dvh, 820px);
   display: flex;
   flex-direction: column;
   color: #1A365D;
   background:
-    radial-gradient(120% 80% at 0% 0%, rgba(183, 165, 122, 0.16), transparent 46%),
-    linear-gradient(180deg, #fffdf8 0%, #f4ecdd 100%);
-  border: 1px solid rgba(183, 165, 122, 0.55);
+    radial-gradient(140% 70% at 0% 0%, rgba(183, 165, 122, 0.14), transparent 50%),
+    linear-gradient(180deg, #fffdf8 0%, #f3ebdb 100%);
+  border: 1px solid rgba(183, 165, 122, 0.5);
   border-radius: 24px;
-  box-shadow: 0 24px 60px rgba(10, 18, 34, 0.35);
+  box-shadow: 0 24px 60px rgba(10, 18, 34, 0.3);
   overflow: hidden;
   animation: qp-rise 0.25s ease;
 }
@@ -2789,17 +3026,19 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
 }
 
 .ps__section {
-  padding: 12px 0;
+  padding: 14px 0;
 
-  & + & { border-top: 1px solid rgba(183, 165, 122, 0.28); }
+  & + &,
+  & + .ps__settings-grid { border-top: 1px solid rgba(183, 165, 122, 0.22); }
 
   h4 {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0 0 10px;
-    font-size: 0.85rem;
+    margin: 0 0 12px;
+    font-size: 0.82rem;
     font-weight: 700;
+    letter-spacing: 0.01em;
   }
 }
 
@@ -2826,7 +3065,7 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
   padding: 4px 0;
   border: 0;
   background: transparent;
-  color: #8c7344;
+  color: #8c7344 !important;
   font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
@@ -3196,72 +3435,9 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
   margin-top: 2px;
 }
 
-.resume-banner {
-  position: fixed;
-  top: calc(16px + env(safe-area-inset-top, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 180;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 540px;
-  width: calc(100% - 32px);
-  padding: 12px 14px;
-  border-radius: 16px;
-  color: #1a2744;
-  background: linear-gradient(180deg, #fffdf8, #f4ecdd);
-  border: 1px solid rgba(183, 165, 122, 0.55);
-  box-shadow: 0 12px 36px rgba(10, 18, 34, 0.25);
-  animation: qp-rise 0.25s ease;
-}
-
-.resume-banner__icon {
-  font-size: 1.3rem;
-  color: #8c7344;
-}
-
-.resume-banner__text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-
-  strong { font-size: 0.88rem; }
-
-  span {
-    font-size: 0.75rem;
-    color: #4a5568;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-.resume-banner__go {
-  flex: 0 0 auto;
-  min-height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 12px;
-  color: #1a2744;
-  background: linear-gradient(160deg, #f3e6c4, #b7a57a);
-  font-weight: 700;
-  font-size: 0.85rem;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.resume-banner__dismiss {
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border: 0;
-  border-radius: 50%;
-  color: #4a5568;
-  background: rgba(0, 0, 0, 0.04);
-  cursor: pointer;
+@keyframes fab-label-bounce {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50%      { transform: translateX(-50%) translateY(-4px); }
 }
 
 :host-context(html.dark) {
@@ -3333,17 +3509,34 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
     background: #f3e6c4;
   }
 
+  // Play dialog: deep navy surface, raised panels a step lighter, gold reserved for accents and choices.
+  .ps-backdrop { background: rgba(4, 10, 22, 0.7); }
+
   .ps {
     color: #FAF3E0;
     background:
-      radial-gradient(120% 80% at 0% 0%, rgba(183, 165, 122, 0.18), transparent 46%),
-      linear-gradient(180deg, #243e66 0%, #162848 100%);
-    border-color: rgba(183, 165, 122, 0.45);
+      radial-gradient(120% 60% at 0% 0%, rgba(183, 165, 122, 0.14), transparent 50%),
+      linear-gradient(180deg, #1d3357 0%, #12223d 100%);
+    border-color: rgba(183, 165, 122, 0.35);
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+    scrollbar-color: rgba(183, 165, 122, 0.35) transparent;
   }
+
+  .ps__head h3,
+  .ps__section h4 { color: #FAF3E0; }
+
+  // This sheet forces black text on every button, select, input and label with !important
+  // (see "make all control text black" above), so dark colors on those elements need it too.
+  .ps__link { color: #e6d3a4 !important; }
+
+  .ps-switch,
+  .lh__main { color: #FAF3E0 !important; }
+
+  .ps-range label,
+  .ps-manual label { color: rgba(250, 243, 224, 0.68) !important; }
 
   .ps__eyebrow,
   .ps__arabic,
-  .ps__link,
   .ps__select-wrap > i,
   .ps-range > i,
   .lh__main .lh__stats span:first-child {
@@ -3352,103 +3545,233 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
 
   .ps__sub,
   .ps-switch__text small,
-  .ps-range label,
   .ps-stepper output span,
   .lh__main small {
-    color: rgba(250, 243, 224, 0.72);
+    color: rgba(250, 243, 224, 0.68);
   }
 
-  .ps-hint { color: rgba(250, 243, 224, 0.85); }
+  .ps-hint { color: rgba(250, 243, 224, 0.78); }
 
   .ps__close {
-    color: #FAF3E0;
-    background: rgba(255, 255, 255, 0.08);
+    color: #FAF3E0 !important;
+    background: rgba(255, 255, 255, 0.07);
+    &:hover { background: rgba(255, 255, 255, 0.12); }
   }
 
-  .ps__grab { background: rgba(250, 243, 224, 0.3); }
+  .ps__grab { background: rgba(250, 243, 224, 0.28); }
 
   .ps__step {
     color: #f3e6c4;
-    background: rgba(243, 230, 196, 0.14);
-    border-color: rgba(243, 230, 196, 0.4);
+    background: rgba(183, 165, 122, 0.16);
+    border-color: rgba(230, 211, 164, 0.45);
   }
 
   .ps-seg button,
   .ps-modes button {
-    color: #FAF3E0;
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(183, 165, 122, 0.4);
+    color: rgba(250, 243, 224, 0.9) !important;
+    background: rgba(255, 255, 255, 0.045);
+    border-color: rgba(183, 165, 122, 0.28);
 
     i { color: #e6d3a4; }
 
+    &:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(183, 165, 122, 0.5);
+    }
+
     &.is-on {
-      color: #1A365D;
-      i { color: #1A365D; }
+      color: #12223d !important;
+      background: linear-gradient(160deg, #f3e6c4, #c9b688);
+      border-color: #e6d3a4;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+      i { color: #12223d; }
     }
   }
 
   .ps-switch,
   .ps-card,
   .lh__item {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(183, 165, 122, 0.25);
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(183, 165, 122, 0.2);
   }
 
-  .ps-switch__track { background: rgba(255, 255, 255, 0.2); }
+  .ps-switch__track { background: rgba(255, 255, 255, 0.18); }
+  .ps-switch input:checked + .ps-switch__track { background: #c9b688; }
 
   .ps-stepper button {
-    color: #FAF3E0;
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(243, 230, 196, 0.45);
+    color: #FAF3E0 !important;
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(230, 211, 164, 0.4);
+    &:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
   }
 
-  .ps-chips button { color: #FAF3E0; }
-  .ps-chips button.is-on { color: #1A365D; }
+  .ps-stepper output strong { color: #f3e6c4; }
+
+  .ps-chips button {
+    color: rgba(250, 243, 224, 0.9) !important;
+    border-color: rgba(183, 165, 122, 0.4);
+
+    &.is-on {
+      color: #12223d !important;
+      background: #e6d3a4;
+      border-color: #e6d3a4;
+    }
+  }
+
+  .ps__select,
+  .ps-manual input {
+    color: #FAF3E0 !important;
+    background-color: #0f1d35;
+    border-color: rgba(183, 165, 122, 0.35);
+
+    &:focus {
+      outline: none;
+      border-color: #e6d3a4;
+      box-shadow: 0 0 0 3px rgba(230, 211, 164, 0.18);
+    }
+  }
 
   .ps__select {
-    color: #FAF3E0;
-    background-color: #1e355a;
-    border-color: rgba(183, 165, 122, 0.45);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23e6d3a4' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+
+    option {
+      color: #FAF3E0 !important;
+      background: #12223d;
+    }
   }
 
   .ps__foot {
-    background: rgba(22, 40, 72, 0.94);
-    border-top-color: rgba(183, 165, 122, 0.25);
+    background: rgba(15, 29, 53, 0.96);
+    border-top-color: rgba(183, 165, 122, 0.22);
   }
 
-  .ps__section + .ps__section { border-top-color: rgba(183, 165, 122, 0.2); }
-
-  .lh__plays,
-  .lh__plays li {
-    border-color: rgba(243, 230, 196, 0.15);
+  .ps__section + .ps__section,
+  .ps__section + .ps__settings-grid,
+  .ps__settings-grid > .ps__section--reciter {
+    border-color: rgba(183, 165, 122, 0.16);
   }
 
-  .lh__remove { color: #feb2b2; }
+  .ps__settings-grid > .ps__section--mode { border-left-color: rgba(183, 165, 122, 0.16); }
 
   .ps__play,
   .ps-apply,
-  .lh__play,
-  .resume-banner__go {
-    color: #1A365D;
+  .ps__resume-btn--go {
+    color: #12223d !important;
+    background: linear-gradient(160deg, #f3e6c4, #c9b688);
+    border-color: #e6d3a4;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
   }
 
-  .ps-manual label { color: rgba(250, 243, 224, 0.72); }
-  .ps-manual input {
-    background: rgba(255, 255, 255, 0.92);
-    color: #1A365D;
+  .lh__play { color: #12223d !important; }
+
+  .lh__plays,
+  .lh__plays li {
+    border-color: rgba(243, 230, 196, 0.12);
   }
 
+  .lh__remove { color: #feb2b2 !important; }
   .lh__play-status { color: #e6d3a4; }
+  .lh__last-verse { color: #e6d3a4 !important; }
 
-  .resume-banner {
-    color: #FAF3E0;
-    background: linear-gradient(180deg, #243e66, #162848);
-    border-color: rgba(183, 165, 122, 0.45);
+  .ps__resume-card {
+    background: linear-gradient(135deg, rgba(230, 211, 164, 0.14), rgba(230, 211, 164, 0.04));
+    border-color: rgba(230, 211, 164, 0.35);
   }
-  .resume-banner__icon { color: #e6d3a4; }
-  .resume-banner__text span { color: rgba(250, 243, 224, 0.72); }
-  .resume-banner__dismiss { color: rgba(250, 243, 224, 0.6); background: rgba(255, 255, 255, 0.06); }
+
+  .ps__resume-body small { color: #e6d3a4; }
+  .ps__resume-body span { color: rgba(250, 243, 224, 0.68); }
+
+  .ps__resume-btn--dismiss {
+    color: rgba(250, 243, 224, 0.8) !important;
+    border-color: rgba(183, 165, 122, 0.3);
+    &:hover { background: rgba(255, 255, 255, 0.06); }
+  }
+
+  .resume-pill {
+    color: #FAF3E0;
+    background: rgba(18, 34, 61, 0.97);
+    border-color: rgba(183, 165, 122, 0.35);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  }
+
+  .resume-pill__text small { color: rgba(250, 243, 224, 0.68); }
+
+  .resume-pill__go { color: #FAF3E0 !important; }
+
+  .resume-pill__close {
+    color: rgba(250, 243, 224, 0.7) !important;
+    &:hover { background: rgba(255, 255, 255, 0.08); }
+  }
+}
+
+// Desktop: wider dialog with two-column settings layout
+@media (min-width: 641px) {
+  .ps {
+    max-width: 720px;
+    max-height: min(82dvh, 700px);
+  }
+
+  .ps__head {
+    padding: 20px 24px 10px;
+
+    h3 { font-size: 1.3rem; }
+  }
+
+  .ps__scroll {
+    padding: 0 24px 10px;
+  }
+
+  .ps__foot {
+    padding: 14px 24px 16px;
+  }
+
+  // Two-column grid for the settings (Reciter + What to play | How long)
+  .ps__settings-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 24px;
+    align-items: start;
+
+    // Reciter spans full width at the top
+    > .ps__section--reciter {
+      grid-column: 1 / -1;
+      padding: 14px 0;
+      margin-bottom: 14px;
+      border-bottom: 1px solid rgba(183, 165, 122, 0.22);
+    }
+
+    // What to play on the left
+    > .ps__section--scope {
+      grid-column: 1;
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    // How long on the right
+    > .ps__section--mode {
+      grid-column: 2;
+      align-self: stretch;
+      border-top: 0;
+      padding-top: 0;
+      border-left: 1px solid rgba(183, 165, 122, 0.22);
+      padding-left: 24px;
+    }
+  }
+
+  .ps-seg { gap: 6px; }
+
+  .ps-seg button,
+  .ps-modes button {
+    min-height: 56px;
+    font-size: 0.76rem;
+  }
+
+  .ps-modes { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+
+  .ps__play {
+    min-height: 54px;
+    border-radius: 14px;
+  }
 }
 
 @media (max-width: 640px) {
@@ -3559,5 +3882,11 @@ $word-popover-bg: rgba(26, 54, 93, 0.96);
   }
 
   .lh__details { padding-left: 12px; }
+
+  .fab-resume-label {
+    font-size: 0.68rem;
+    padding: 5px 12px;
+    margin-bottom: 6px;
+  }
 }
 

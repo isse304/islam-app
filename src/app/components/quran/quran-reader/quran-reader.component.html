@@ -239,17 +239,6 @@
   </div>
 </div>
 
-<!-- Resume Banner -->
-<div *ngIf="pendingResume" class="resume-banner" role="alert">
-  <div class="resume-banner__icon"><i class="fas fa-play-circle"></i></div>
-  <div class="resume-banner__text">
-    <strong>Continue where you left off?</strong>
-    <span>{{ pendingResume.sequence.surahEnglish }} · {{ pendingResume.verse ? 'ayah ' + pendingResume.verse : 'whole surah' }}</span>
-  </div>
-  <button type="button" class="resume-banner__go" (click)="applyResume()">Continue</button>
-  <button type="button" class="resume-banner__dismiss" (click)="dismissResume()" aria-label="Dismiss"><i class="fas fa-times"></i></button>
-</div>
-
 <!-- Playback Options Dialog -->
 <div *ngIf="showPlaybackOptions" class="ps-backdrop" (click)="closePlaybackOptions()">
   <div class="ps" role="dialog" aria-modal="true" aria-labelledby="ps-title" (click)="$event.stopPropagation()">
@@ -270,6 +259,25 @@
     </header>
 
     <div class="ps__scroll">
+      <section class="ps__section ps__resume" *ngIf="pendingResume">
+        <div class="ps__resume-card">
+          <div class="ps__resume-icon" aria-hidden="true"><i class="fas fa-play"></i></div>
+          <div class="ps__resume-body">
+            <small>Continue where you left off</small>
+            <strong>{{ pendingResume.sequence.surahEnglish }} · {{ resumeSummary }}</strong>
+            <span>{{ pendingResume.sequence.reciterName }} · {{ listeningHistoryService.modeLabel(pendingResume.sequence) }}</span>
+          </div>
+        </div>
+        <div class="ps__resume-actions">
+          <button type="button" class="ps__resume-btn ps__resume-btn--go" (click)="applyResume()">
+            <i class="fas fa-play"></i> Continue
+          </button>
+          <button type="button" class="ps__resume-btn ps__resume-btn--dismiss" (click)="dismissResume()">
+            <i class="fas fa-xmark"></i> Dismiss
+          </button>
+        </div>
+      </section>
+
       <section class="ps__section" *ngIf="listeningHistory.length">
         <div class="ps__label-row">
           <h4>Play again</h4>
@@ -280,72 +288,74 @@
         <ng-container *ngTemplateOutlet="listenHistoryPanel; context: { $implicit: showHistoryInDialog ? listeningHistory : listeningHistory.slice(0, 3), showClear: showHistoryInDialog }"></ng-container>
       </section>
 
-      <section class="ps__section">
-        <h4><span class="ps__step">1</span> Reciter</h4>
-        <div class="ps__select-wrap">
-          <i class="fas fa-microphone-lines" aria-hidden="true"></i>
-          <select class="ps__select" name="psReciter" aria-label="Reciter"
-                  [ngModel]="selectedReciter.id" (ngModelChange)="chooseReciter($event)">
-            <option *ngFor="let reciter of reciters" [ngValue]="reciter.id">
-              {{ reciter.name }}{{ reciter.style ? ' · ' + reciter.style : '' }}
-            </option>
-          </select>
-        </div>
-      </section>
-
-      <section class="ps__section">
-        <h4><span class="ps__step">2</span> What to play</h4>
-        <div class="ps-seg" role="radiogroup" aria-label="What to play">
-          <button type="button" role="radio" [attr.aria-checked]="playScope === 'surah'" [class.is-on]="playScope === 'surah'" (click)="playScope = 'surah'">
-            <i class="fas fa-book-quran"></i><span>Whole surah</span>
-          </button>
-          <button type="button" role="radio" [attr.aria-checked]="playScope === 'range'" [class.is-on]="playScope === 'range'" (click)="playScope = 'range'">
-            <i class="fas fa-list-ol"></i><span>Some ayahs</span>
-          </button>
-          <button type="button" role="radio" [attr.aria-checked]="playScope === 'verse'" [class.is-on]="playScope === 'verse'" (click)="playScope = 'verse'">
-            <i class="fas fa-circle-dot"></i><span>One ayah</span>
-          </button>
-        </div>
-
-        <label class="ps-switch" *ngIf="playScope === 'surah'">
-          <input type="checkbox" name="psFollow" [(ngModel)]="followAlong">
-          <span class="ps-switch__track" aria-hidden="true"><span></span></span>
-          <span class="ps-switch__text">
-            Follow along ayah by ayah
-            <small>{{ followAlong ? 'Each ayah is highlighted as it plays. Keep the screen on.' : 'One continuous recording — best when the screen is off.' }}</small>
-          </span>
-        </label>
-
-        <div class="ps-range" *ngIf="playScope === 'range'">
-          <label>
-            <span>From ayah</span>
-            <select class="ps__select" name="psFrom" [(ngModel)]="customRangeStart">
-              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
+      <div class="ps__settings-grid">
+        <section class="ps__section ps__section--reciter">
+          <h4><span class="ps__step">1</span> Reciter</h4>
+          <div class="ps__select-wrap">
+            <i class="fas fa-microphone-lines" aria-hidden="true"></i>
+            <select class="ps__select" name="psReciter" aria-label="Reciter"
+                    [ngModel]="selectedReciter.id" (ngModelChange)="chooseReciter($event)">
+              <option *ngFor="let reciter of reciters" [ngValue]="reciter.id">
+                {{ reciter.name }}{{ reciter.style ? ' · ' + reciter.style : '' }}
+              </option>
             </select>
-          </label>
-          <i class="fas fa-arrow-right" aria-hidden="true"></i>
-          <label>
-            <span>To ayah</span>
-            <select class="ps__select" name="psTo" [(ngModel)]="customRangeEnd">
-              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
-            </select>
-          </label>
-        </div>
+          </div>
+        </section>
 
-        <div class="ps-range" *ngIf="playScope === 'verse'">
-          <label>
-            <span>Ayah</span>
-            <select class="ps__select" name="psVerse" [(ngModel)]="singleVerse">
-              <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
-            </select>
-          </label>
-        </div>
-      </section>
+        <section class="ps__section ps__section--scope">
+          <h4><span class="ps__step">2</span> What to play</h4>
+          <div class="ps-seg" role="radiogroup" aria-label="What to play">
+            <button type="button" role="radio" [attr.aria-checked]="playScope === 'surah'" [class.is-on]="playScope === 'surah'" (click)="playScope = 'surah'">
+              <i class="fas fa-book-quran"></i><span>Whole surah</span>
+            </button>
+            <button type="button" role="radio" [attr.aria-checked]="playScope === 'range'" [class.is-on]="playScope === 'range'" (click)="playScope = 'range'">
+              <i class="fas fa-list-ol"></i><span>Some ayahs</span>
+            </button>
+            <button type="button" role="radio" [attr.aria-checked]="playScope === 'verse'" [class.is-on]="playScope === 'verse'" (click)="playScope = 'verse'">
+              <i class="fas fa-circle-dot"></i><span>One ayah</span>
+            </button>
+          </div>
 
-      <section class="ps__section">
-        <h4><span class="ps__step">3</span> How long</h4>
-        <ng-container *ngTemplateOutlet="listenModePanel"></ng-container>
-      </section>
+          <label class="ps-switch" *ngIf="playScope === 'surah'">
+            <input type="checkbox" name="psFollow" [(ngModel)]="followAlong">
+            <span class="ps-switch__track" aria-hidden="true"><span></span></span>
+            <span class="ps-switch__text">
+              Follow along ayah by ayah
+              <small>{{ followAlong ? 'Each ayah is highlighted as it plays. Keep the screen on.' : 'One continuous recording — best when the screen is off.' }}</small>
+            </span>
+          </label>
+
+          <div class="ps-range" *ngIf="playScope === 'range'">
+            <label>
+              <span>From ayah</span>
+              <select class="ps__select" name="psFrom" [(ngModel)]="customRangeStart">
+                <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
+              </select>
+            </label>
+            <i class="fas fa-arrow-right" aria-hidden="true"></i>
+            <label>
+              <span>To ayah</span>
+              <select class="ps__select" name="psTo" [(ngModel)]="customRangeEnd">
+                <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="ps-range" *ngIf="playScope === 'verse'">
+            <label>
+              <span>Ayah</span>
+              <select class="ps__select" name="psVerse" [(ngModel)]="singleVerse">
+                <option *ngFor="let v of verses" [ngValue]="v.number">{{ v.number }}</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section class="ps__section ps__section--mode">
+          <h4><span class="ps__step">3</span> How long</h4>
+          <ng-container *ngTemplateOutlet="listenModePanel"></ng-container>
+        </section>
+      </div>
     </div>
 
     <footer class="ps__foot">
@@ -618,12 +628,32 @@
       <button class="fab-btn" (click)="toggleMainControlsView('bubble')" matTooltip="Settings" matTooltipPosition="above">
         <i class="fas fa-cog"></i>
       </button>
-      <button class="fab-btn fab-btn--primary" *ngIf="!homeworkBar.visible" (click)="openPlaybackOptions()" matTooltip="Play" matTooltipPosition="above">
-        <i class="fas fa-play"></i>
-      </button>
+      <div class="fab-play-wrap" *ngIf="!homeworkBar.visible">
+        <span class="fab-resume-label" *ngIf="pendingResume" (click)="openPlaybackOptions()">
+          Continue listening
+        </span>
+        <button class="fab-btn fab-btn--primary" [class.fab-btn--resume]="!!pendingResume"
+                (click)="openPlaybackOptions()" 
+                [matTooltip]="pendingResume ? 'Continue where you left off' : 'Play'" matTooltipPosition="above">
+          <i class="fas fa-play"></i>
+        </button>
+      </div>
       <button class="fab-btn" *ngIf="verses.length > 0" (click)="openJumpToVerseDialog()" matTooltip="Jump to Verse" matTooltipPosition="above">
         <i class="fas fa-compass"></i>
       </button>
+    </div>
+
+    <!-- Desktop with expanded controls has no play bubble, so offer the resume here. -->
+    <div class="resume-pill" role="status"
+         *ngIf="pendingResume && !isMobile && !isMainControlsMinimized && !isPopupOpen && !showQuranPlayer && !showPlaybackOptions && !homeworkBar.visible">
+      <button type="button" class="resume-pill__go" (click)="applyResume()">
+        <span class="resume-pill__icon"><i class="fas fa-play"></i></span>
+        <span class="resume-pill__text">
+          <strong>Continue listening</strong>
+          <small>{{ pendingResume.sequence.surahEnglish }} · {{ resumeSummary }}</small>
+        </span>
+      </button>
+      <button type="button" class="resume-pill__close" (click)="dismissResume()" aria-label="Dismiss"><i class="fas fa-xmark"></i></button>
     </div>
 
     <div class="container mx-auto px-4"
@@ -880,21 +910,21 @@
       </p>
 
       <div class="qp__scrub">
-        <span>{{ currentTime }}</span>
-        <input type="range" min="0" max="100" step="0.1" [value]="progress" (input)="seekAudio($event)" aria-label="Seek within this recitation">
-        <span>{{ duration }}</span>
+        <span>{{ sessionCurrentTime }}</span>
+        <input type="range" min="0" max="100" step="0.1" [value]="sessionProgress" (input)="seekAudio($event)" aria-label="Seek within this recitation">
+        <span>{{ sessionDuration }}</span>
       </div>
 
       <div class="qp__controls">
         <button type="button" class="qp__btn" (click)="playerSkip(-1)" [attr.aria-label]="playerSkipLabel(-1)">
-          <i class="fas" [class.fa-backward]="isPlayingFullSurah && !isPlayingReaderAudio" [class.fa-step-backward]="!(isPlayingFullSurah && !isPlayingReaderAudio)"></i>
+          <i class="fas" [class.fa-backward]="isSingleVerseMode || (isPlayingFullSurah && !isPlayingReaderAudio)" [class.fa-step-backward]="!isSingleVerseMode && !(isPlayingFullSurah && !isPlayingReaderAudio)"></i>
           <small>{{ playerSkipLabel(-1) }}</small>
         </button>
         <button type="button" class="qp__play" (click)="onPlayerPlayPause()" [attr.aria-label]="audioPaused ? 'Play' : 'Pause'">
           <i class="fas" [class.fa-play]="audioPaused" [class.fa-pause]="!audioPaused"></i>
         </button>
         <button type="button" class="qp__btn" (click)="playerSkip(1)" [attr.aria-label]="playerSkipLabel(1)">
-          <i class="fas" [class.fa-forward]="isPlayingFullSurah && !isPlayingReaderAudio" [class.fa-step-forward]="!(isPlayingFullSurah && !isPlayingReaderAudio)"></i>
+          <i class="fas" [class.fa-forward]="isSingleVerseMode || (isPlayingFullSurah && !isPlayingReaderAudio)" [class.fa-step-forward]="!isSingleVerseMode && !(isPlayingFullSurah && !isPlayingReaderAudio)"></i>
           <small>{{ playerSkipLabel(1) }}</small>
         </button>
         <button type="button" class="qp__btn" [class.qp__btn--on]="playerRepeatOn" (click)="togglePlayerRepeat()" [attr.aria-pressed]="playerRepeatOn" aria-label="Repeat">
@@ -908,6 +938,10 @@
         <button type="button" class="qp__btn" [class.qp__btn--on]="playerSheet === 'history'" (click)="openPlayerSheet('history')" aria-label="Listening history">
           <i class="fas fa-clock-rotate-left"></i>
           <small>History</small>
+        </button>
+        <button type="button" class="qp__btn" [class.qp__btn--on]="playerMuted" (click)="toggleMute()" [attr.aria-label]="playerMuted ? 'Unmute' : 'Mute'">
+          <i class="fas" [class.fa-volume-xmark]="playerMuted" [class.fa-volume-high]="!playerMuted"></i>
+          <small>{{ playerMuted ? 'Muted' : 'Sound' }}</small>
         </button>
       </div>
     </div>
@@ -974,7 +1008,7 @@
     <div class="lh" *ngIf="items.length; else emptyListeningHistory">
       <div class="lh__item" *ngFor="let seq of items" [class.is-open]="expandedSequenceId === seq.id">
         <div class="lh__row">
-          <button type="button" class="lh__play" (click)="replayListeningSession(seq)" [attr.aria-label]="'Play again: ' + listeningHistoryService.title(seq)">
+          <button type="button" class="lh__play" (click)="replayListeningSession(seq)" [attr.aria-label]="'Play from beginning: ' + listeningHistoryService.title(seq)">
             <i class="fas fa-play"></i>
           </button>
           <button type="button" class="lh__main" (click)="toggleSequenceDetails(seq.id)" [attr.aria-expanded]="expandedSequenceId === seq.id">
@@ -984,6 +1018,9 @@
               <span>{{ seq.plays.length }}× played</span>
               <span>{{ formatDuration(listeningHistoryService.totalListenedMs(seq)) }} total</span>
               <span>{{ playedAgo(listeningHistoryService.lastPlayedAt(seq)) }}</span>
+            </small>
+            <small class="lh__last-verse" *ngIf="seq.plays[0]?.lastVerse">
+              Last heard: ayah {{ seq.plays[0].lastVerse }}
             </small>
           </button>
           <i class="fas fa-chevron-down lh__caret" aria-hidden="true"></i>
